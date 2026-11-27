@@ -1,25 +1,6 @@
-"""문서용 다이어그램 — 루프와 파이프라인을 SVG 로 그린다.
+"""生成文档流程及交互 SVG，供 README 与落地页共用。SVG 使用阅读端字体，支持中文而无需分发字体文件，缩放清晰且文本可选。
 
-**왜 SVG 인가.** 이 그림들은 README(GitHub)와 랜딩(브라우저) 양쪽에 실린다.
-- PNG(Pillow)로는 **한국어판을 만들 수 없다.** 내장 글꼴 Aileron 에 한글 글리프가 없고,
-  글꼴 파일을 저장소에 넣으면 그 라이선스를 따로 져야 한다(examples/demo_style.py 참조).
-  SVG 의 글자는 **보는 쪽의 글꼴**로 그려지므로 이 문제가 통째로 사라진다.
-- 확대해도 깨지지 않고, 파일이 수 KB 이며, 글자가 진짜 글자라 선택·검색·스크린리더가 된다.
-
-**레이아웃은 글자 폭에 의존하지 않는다.** 생성기에 글꼴 엔진이 없어 문자열의 실제 폭을 잴 수
-없다. 그래서 모든 글자는 고정 좌표에 **가운데/끝 정렬**로 놓고, 상자 크기는 미리 정한 값을
-쓴다 — 폭을 재야만 맞는 배치(글자에 딱 맞는 테두리 등)는 만들지 않는다.
-
-**스타일 블록 대신 표현 속성을 쓴다.** GitHub 은 README 안의 SVG 를 정화해 내보내는데,
-`<style>` 안의 규칙이 항상 살아남는다는 보장이 없다. fill·font-size 를 요소에 직접 달면
-정화기를 타도 그대로 그려진다.
-
-색은 site/style.css 의 :root 에서 읽는다 — 랜딩 테마를 바꾸면 그림도 따라온다.
-그림이 스스로 어두운 패널을 그리므로 GitHub 라이트 테마에서도 터미널 스크린샷처럼 읽힌다.
-
-사용:
-    python3 site/make_diagrams.py      # → docs/media/{loop,pipeline}-{en,ko}.svg
-"""
+不依赖文字测宽，以固定坐标和居中/末端对齐布局；用元素呈现属性替代 style 块，提高 GitHub 清理后的兼容性。颜色读取 site/style.css。运行 python site/make_diagrams.py 生成中英文图。"""
 from __future__ import annotations
 
 import re
@@ -31,9 +12,9 @@ ROOT = SITE.parent
 OUT = ROOT / "docs" / "media"
 
 MONO = ("ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', "
-        "'Apple SD Gothic Neo', 'Malgun Gothic', monospace")
+        "'PingFang SC', 'Microsoft YaHei', monospace")
 SANS = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, "
-        "'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif")
+        "'PingFang SC', 'Microsoft YaHei', sans-serif")
 
 
 def palette() -> dict[str, str]:
@@ -42,12 +23,12 @@ def palette() -> dict[str, str]:
     want = ("bg", "bg-soft", "bg-code", "fg", "muted", "accent", "warm", "line")
     missing = [n for n in want if n not in found]
     if missing:
-        raise SystemExit(f"site/style.css 의 :root 에서 색을 찾지 못했습니다: {missing}")
+        raise SystemExit(f"site/style.css 的 :root 缺少颜色：{missing}")
     return {n: found[n] for n in want}
 
 
 class Svg:
-    """좌표 기반 SVG 조립기 — 글자 폭을 재지 않는 것만 제공한다."""
+    """按坐标组装 SVG，不提供依赖字体测宽的操作。"""
 
     def __init__(self, w: int, h: int, title: str, desc: str, c: dict[str, str]):
         self.w, self.h, self.c = w, h, c
@@ -81,7 +62,7 @@ class Svg:
             f'stroke="{stroke or self.c["line"]}" stroke-width="{width}"{d}/>')
 
     def arrow(self, x1, y, x2, stroke=None):
-        """수평 화살표. 머리는 path 로 그린다 — marker 는 정화기에 걸릴 수 있다."""
+        """水平箭头用 path 绘制箭头头部，避免 marker 被清理。"""
         s = stroke or self.c["accent"]
         sign = 1 if x2 > x1 else -1
         tip = x2 - sign * 1
@@ -96,7 +77,7 @@ class Svg:
         return "\n".join(self.parts) + "\n</svg>\n"
 
 
-# ── 루프 다이어그램 ────────────────────────────────────────────────────────
+# 交互循环图。
 
 LOOP = {
     "en": {
@@ -118,35 +99,35 @@ LOOP = {
         "answer": ("an answer that cites the screen —", "and a file that outlives the session"),
         "legend": "no LLM call anywhere inside the tool · nothing leaves your machine",
     },
-    "ko": {
-        "title": "analysis-video 를 쓰는 AI 에이전트의 루프",
-        "desc": ("세 갈래: 당신, AI 에이전트, analysis-video. 당신이 묻고, 에이전트가 analyze 를 "
-                 "실행하고, context.md 와 이미지 비용이 담긴 next 객체를 받고, 스스로 읽고 분석을 "
-                 "쓴 뒤 review 로 저장한다. 도구는 모델을 호출하지 않는다."),
-        "lanes": ("당신", "AI 에이전트", "analysis-video"),
-        "ask": "“lecture.mp4 요약해줘 — 슬라이드에 있던 것도”",
+    "zh": {
+        "title": "AI 智能体使用 analysis-video 的流程",
+        "desc": ("三条泳道：用户、AI 智能体、analysis-video。用户提出请求，智能体运行 analyze，"
+                 "获取 context.md 与图片预算，读取材料并撰写分析，"
+                 "再用 review 保存。工具本身不调用模型。"),
+        "lanes": ("用户", "AI 智能体", "analysis-video"),
+        "ask": "“总结 lecture.mp4，也包括幻灯片上的内容”",
         "run": "analysis-video analyze lecture.mp4",
-        "work": ("split", "transcribe", "화면 변화 검출"),
+        "work": ("split", "transcribe", "检测画面变化"),
         "back": "context.md",
-        "back_sub": "next: do=read · 이미지 6장 · 2,652 토큰",
-        "think": ("읽고", "판단하고", "쓴다"),
-        "think_cap": "모델이 필요한 유일한 단계 — 도구 안에는 모델이 없다",
+        "back_sub": "next: do=read · 6 张图片 · 2,652 token",
+        "think": ("读取", "判断", "撰写"),
+        "think_cap": "唯一需要模型的环节，工具内部不调用模型",
         "store": "analysis-video review … --write -",
         "stored": "reviews/full.md · next: do=done",
-        "answer": ("화면을 근거로 든 답변 —", "그리고 세션보다 오래 남는 파일"),
-        "legend": "파이프라인 어디에도 LLM 호출이 없다 · 기기 밖으로 나가는 것이 없다",
+        "answer": ("以画面为依据的回答，", "以及会话结束后仍保留的文件"),
+        "legend": "流水线不调用 LLM，视频不会离开本机",
     },
 }
 
 W, H = 900, 638
-LX = (128, 450, 772)          # 세 갈래의 x
+LX = (128, 450, 772)          # 三条泳道的横坐标。
 BOX_W, BOX_H = 196, 40
 
 
 def loop_svg(t: dict, c: dict[str, str]) -> str:
     s = Svg(W, H, t["title"], t["desc"], c)
 
-    # 갈래 머리
+    # 泳道标题。
     for x, name, is_tool in zip(LX, t["lanes"], (False, False, True)):
         s.box(x - BOX_W // 2, 24, BOX_W, BOX_H, fill=c["bg-code"])
         s.text(x, 49, name, 15, c["accent"] if is_tool else c["fg"], mono=is_tool,
@@ -154,11 +135,7 @@ def loop_svg(t: dict, c: dict[str, str]) -> str:
         s.line(x, 64, x, H - 52, dash="3 5")
 
     def step(y, a, b, label, sub=None, mono=False):
-        """라벨(문자열 또는 여러 줄) → 화살표 → 부제.
-
-        시작·끝 x 는 진행 방향을 따른다. 방향과 무관하게 +offset 을 더하면 왼쪽으로
-        가는 화살표가 출발선 오른쪽에서 시작해 갈고리처럼 보인다.
-        """
+        """标签、箭头和副标题按方向布局；起止偏移须跟随方向，避免向左箭头出现反向钩状。"""
         mid = (LX[a] + LX[b]) / 2
         lines = (label,) if isinstance(label, str) else label
         for i, ln in enumerate(lines):
@@ -168,30 +145,30 @@ def loop_svg(t: dict, c: dict[str, str]) -> str:
         d = 1 if b > a else -1
         s.arrow(LX[a] + 16 * d, y, LX[b] - 16 * d)
 
-    # ① 묻는다
+    # 第一步：提出请求。
     step(104, 0, 1, t["ask"])
-    # ② 실행
+    # 第二步：执行工具。
     step(160, 1, 2, t["run"], mono=True)
 
-    # ③ 도구가 하는 일
+    # 第三步：工具处理。
     s.box(LX[2] - 104, 186, 208, 76, fill=c["bg-code"])
     for i, w in enumerate(t["work"]):
         s.text(LX[2], 208 + i * 20, w, 13, c["muted"], mono=True)
 
-    # ④ 돌려준다
+    # 第四步：返回材料。
     step(302, 2, 1, t["back"], t["back_sub"], mono=True)
 
-    # ⑤ 모델이 필요한 단 한 단계
+    # 第五步：唯一需要模型的分析环节。
     s.box(LX[1] - 118, 348, 236, 92, fill=c["bg-soft"], stroke=c["accent"])
     for i, w in enumerate(t["think"]):
         s.text(LX[1], 374 + i * 24, w, 16, c["accent"], mono=True, weight="600")
         s.text(LX[1], 462, t["think_cap"], 12.5, c["muted"], style="italic")
 
-    # ⑥ 저장
+    # 第六步：保存。
     step(506, 1, 2, t["store"], mono=True)
-    # ⑦ 저장 확인
+    # 第七步：确认保存。
     step(552, 2, 1, t["stored"], mono=True)
-    # ⑧ 답변 — 두 줄이다. 한 줄로 두면 YOU 갈래 왼쪽으로 넘쳐 패널 밖에 걸린다.
+    # 第八步：回复，使用两行防止越出用户泳道边界。
     step(600, 1, 0, t["answer"])
 
     s.line(28, H - 40, W - 28, H - 40)
@@ -199,7 +176,7 @@ def loop_svg(t: dict, c: dict[str, str]) -> str:
     return s.render()
 
 
-# ── 파이프라인 다이어그램 ──────────────────────────────────────────────────
+# 流水线图。
 
 PIPE = {
     "en": {
@@ -219,22 +196,22 @@ PIPE = {
         "tool_note": "image processing and file I/O — no model",
         "model_note": "your agent",
     },
-    "ko": {
-        "title": "analysis-video 파이프라인: split, transcribe, frames, context.md, review",
-        "desc": ("순서대로 도는 다섯 단계. split 은 비디오 리소스를 쓰고 자막 트랙을 분리한다. "
-                 "transcribe 는 자막을 우선하고 없으면 Whisper 로 넘어간다. frames 는 화면 변화를 "
-                 "검출해 뽑는다. context.md 는 화면과 시각과 대사를 정렬한다. review 는 에이전트의 "
-                 "분석이 보관되는 자리다."),
+    "zh": {
+        "title": "analysis-video 流水线：split、transcribe、frames、context.md、review",
+        "desc": ("五个顺序阶段：split 拆分视频与字幕资源；"
+                 "transcribe 优先字幕，无可用字幕时使用 Whisper；frames 检测画面变化并提取；"
+                 "context.md 对齐画面、时间与对白；review 保存智能体"
+                 "撰写的分析报告。"),
         "stages": [
-            ("split", "비디오 리소스", "+ 자막 트랙"),
-            ("transcribe", "자막 우선,", "없으면 Whisper"),
-            ("frames", "화면 변화 검출", "(이미지 연산)"),
-            ("context.md", "화면 + 시간", "+ 대사"),
-            ("review", "에이전트가", "읽고 쓴 것"),
+            ("split", "视频资源", "与字幕轨"),
+            ("transcribe", "字幕优先，", "否则 Whisper"),
+            ("frames", "检测画面变化", "（图像运算）"),
+            ("context.md", "画面与时间", "加对白"),
+            ("review", "智能体", "阅读并撰写"),
         ],
-        "head": "영상",
-        "tool_note": "이미지 연산과 파일 입출력 — 모델 없음",
-        "model_note": "당신의 에이전트",
+        "head": "视频",
+        "tool_note": "图像运算与文件读写，不调用模型",
+        "model_note": "你的智能体",
     },
 }
 
@@ -260,7 +237,7 @@ def pipe_svg(t: dict, c: dict[str, str]) -> str:
         s.text(x + SW / 2, 122, l2, 11.5, c["muted"])
         s.arrow(x - gap + 4, 100, x - 4, c["line"] if i else c["line"])
 
-    # 아래 띠 — 도구의 몫과 모델의 몫을 갈라 보여준다
+    # 底部区域区分工具与模型的职责。
     span_end = x0 + 4 * (SW + gap) - gap
     s.line(x0, 176, span_end, 176, stroke=c["line"])
     s.text((x0 + span_end) / 2, 198, t["tool_note"], 12.5, c["muted"])
@@ -274,7 +251,7 @@ def pipe_svg(t: dict, c: dict[str, str]) -> str:
 def main() -> int:
     c = palette()
     written = []
-    for lang in ("en", "ko"):
+    for lang in ("en", "zh"):
         for name, svg in (("loop", loop_svg(LOOP[lang], c)),
                           ("pipeline", pipe_svg(PIPE[lang], c))):
             p = OUT / f"{name}-{lang}.svg"

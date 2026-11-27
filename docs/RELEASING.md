@@ -1,70 +1,50 @@
-# 릴리스 절차
+# 发布流程
 
-**PyPI에 올린 버전의 파일과 메타데이터는 수정할 수 없다.** 삭제도 안 되고 yank(숨김)만
-된다. 그래서 아래 순서는 "되돌릴 수 없는 것"을 마지막에 두도록 짜여 있다.
+当前安装方式使用 Git 仓库，日常修改不要求发布新的 PyPI 包，安装命令见 [中文 README](../README.zh.md)。本文保留维护发行包时需要的检查和发布步骤；仅阅读或修改本文不会执行发布。
 
-배포 대상은 **두 개**이고 **버전은 서로 독립**이다.
+已上传到 PyPI 的同版本文件不能原地覆盖，上传应放在全部检查之后。以下命令使用 Bash 语法，在 Windows 上使用 Bash 环境执行，不要直接粘贴到 PowerShell。
 
-| 패키지 | 폴더 | 태그 | 버전의 단일 출처 |
+两个发行包的版本彼此独立：
+
+| 包 | 目录 | 标签 | 版本定义 |
 |---|---|---|---|
-`analysis-video` (코어 CLI) | `packages/core` | `core-v<버전>` | `packages/core/pyproject.toml` |
-`analysis-video-gui` (디버깅 GUI) | `packages/gui` | `gui-v<버전>` | `packages/gui/pyproject.toml` |
+| `analysis-video`（核心 CLI） | `packages/core` | `core-v<版本>` | `packages/core/pyproject.toml` |
+| `analysis-video-gui`（调试 GUI） | `packages/gui` | `gui-v<版本>` | `packages/gui/pyproject.toml` |
 
-저장소는 하나다. 나누지 않는 이유는 GUI가 코어의 산출물 스키마(`metadata.json`·
-`state.json`)에 묶여 있어서다 — 스키마 변경과 GUI 대응이 한 커밋에 들어가야 하고,
-GUI 테스트가 실제 코어 파이프라인을 돌린다.
+保留在同一个仓库，是因为 GUI 依赖核心的 `metadata.json`、`state.json` 等产物结构，格式变化和 GUI 适配应能在同一次提交中完成，GUI 测试也会运行真实的核心流水线。
 
-**순서 규칙: 코어가 먼저다.** GUI는 `analysis-video>=0.1,<0.2` 를 PyPI에서 가져간다.
-코어가 없거나 그 범위를 만족하는 버전이 없으면 GUI 설치가 실패한다. 첫 릴리스와,
-GUI가 새 코어를 요구하게 되는 릴리스에서 이 순서를 지킨다. `release.yml` 이 GUI
-릴리스 때 **그 범위가 색인에서 실제로 해석되는지**를 확인하고(이름의 존재 확인이
-아니다) 안 되면 멈춘다. 둘을 같은 날 올리는 절차는 아래
-"[코어 → GUI 연속 릴리스](#코어--gui-연속-릴리스)" 에 있다.
+**先发布核心，再发布依赖它的 GUI。** 当前 GUI 声明 `analysis-video>=0.1.1,<0.2`；实际范围以 `packages/gui/pyproject.toml` 为准。若索引中没有符合范围的核心，GUI 安装会失败。`release.yml` 会验证该范围能否实际解析，不只是检查包名是否存在。同日发布两个包见[核心 → GUI 连续发布](#核心--gui-连续发布)。
 
-아래 1~6은 **한 패키지에 대한 절차**다. `$PKG` 를 `analysis-video` 또는
-`analysis-video-gui` 로, `$DIR` 를 `packages/core` 또는 `packages/gui` 로 읽는다.
+以下 1～6 步面向单个包。`$PKG` 表示 `analysis-video` 或 `analysis-video-gui`，`$DIR` 表示 `packages/core` 或 `packages/gui`。
 
-## 1. 사전 점검
+## 1. 发布前检查
 
 ```bash
 uv sync
-uv run pytest "$DIR/tests"          # 기준선은 "실패 0" — 개수로 게이트하지 않는다(계속 늘어난다)
+uv run pytest "$DIR/tests"          # 要求没有失败，不固定测试数量
 ```
 
-**경로를 지정하는 이유.** 맨몸 `uv run pytest` 는 루트 `pyproject.toml` 의 `testpaths`
-대로 **두 패키지를 다** 돈다. GUI의 `analyzed` 픽스처는 실제 파이프라인을 돌려 자막이
-없는 영상을 whisper까지 내리므로 HuggingFace에서 모델 가중치를 받는다(`--model tiny`
-를 명시해 약 71MB · 네트워크 필요). 코어만 올리는 점검에 그 비용을 낼 이유가 없다.
-**GUI를 올릴 때는** 그 비용을 받아들인다 — 리눅스에서는 Qt·오디오 런타임도 필요하다
-(`release.yml` 의 `(gui) Qt·오디오 런타임` 스텝이 까는 것과 같은 목록).
-`release.yml` 의 `테스트` 스텝도 같은 이유로 대상 패키지의 `tests` 만 돈다.
+指定测试目录是因为直接运行 `uv run pytest` 会按根配置测试两个包。GUI 的 `analyzed` fixture 运行真实流水线，对无字幕视频调用 Whisper，并从 HuggingFace 下载显式指定的 tiny 权重，约 71MB，需要网络。只发布核心时无需承担该成本。发布 GUI 时需要验证这条路径，Linux 还需与 release.yml 一致的 Qt 和音频运行库。
 
-**데모 자산이 아직 맞는가 (코어를 올릴 때만).** README는 저장소에 든 데모 영상의
-분석 결과를 **숫자로** 적는다(화면 5개 · 이미지 6장 · 탈락 0). 검출 임계나 화면
-판정이 바뀌면 그 숫자가 조용히 거짓이 된다 — 그림 두 장도 같은 실행에서 나온다.
+**发布核心时检查演示产物。** README 记录了演示视频的实际结果：5 个画面、6 张图片、0 个候选被拒绝；两张配图也来自同次运行。检测阈值变化后不能让这些数字与实际行为脱节。
 
 ```bash
 uv run analysis-video analyze docs/media/demo-pipeline.mp4 --out "$(mktemp -d)/demo" \
   | python3 -c 'import json,sys; r=json.load(sys.stdin)["stages"][2]["runs"][0]; \
       print(r["n_screens"], r["n_frames"], r["n_rejected"])'
-# 5 6 0 이 나와야 한다
+# 预期输出：5 6 0
 ```
 
-어긋나면 README의 숫자를 고치는 것이 아니라 **자산을 다시 만든다**
-(`examples/README.md` 의 세 스크립트를 순서대로). 데모 영상은 검출기의 기본 임계에
-여유를 두고 설계돼 있어서, 여기서 어긋났다는 것은 임계가 그 여유를 넘게 움직였다는
-뜻이다. 그 판단을 릴리스 직전에 처음 하지 않는다.
+结果不同应查明原因，并按 [examples/README.md](../examples/README.md) 重新生成演示资源，而非只改 README 的数字。演示视频针对默认检测阈值留有余量，结果变化可能说明阈值已越过这一余量，不应到发布前才首次评估。
 
-**설치 스모크 — 워크스페이스 밖에서.** 이 저장소 안에서는 `uv.lock` 이 정확한 조합을
-못 박아 주므로 최종 사용자가 겪는 버전 계산 실패가 보이지 않는다. 반드시 밖에서 본다.
+**在工作区外检查安装。** 工作区内的 uv.lock 固定了开发依赖组合，可能掩盖最终用户遇到的解析失败。
 
 ```bash
 TMP=$(mktemp -d) && cp -R "$DIR" "$TMP/pkg" && cd "$TMP"
-test ! -e "$TMP/pyproject.toml"     # 워크스페이스 루트를 딸려 보내지 않았는지
+test ! -e "$TMP/pyproject.toml"     # 不应把工作区根配置一起复制过来
 
-# GUI를 점검할 때만: GUI가 요구하는 코어 버전이 아직 PyPI에 없으면(같은 릴리스에서
-# 코어도 올리는 경우가 그렇다) 해석이 실패해 모든 조합이 FAIL 한다.
-# 코어를 먼저 만들어 지역 색인으로 넘긴다(install-smoke.yml 과 같은 방식).
+# 仅检查 GUI 时：所需核心可能尚未发布，先构建并作为本地候选提供。
+# 与 install-smoke.yml 的方式一致。
 [ "$DIR" = packages/gui ] && \
   (cd "$OLDPWD" && uv build --package analysis-video --out-dir "$TMP/idx") && \
   FIND="--find-links $TMP/idx" || FIND=""
@@ -72,74 +52,59 @@ test ! -e "$TMP/pyproject.toml"     # 워크스페이스 루트를 딸려 보내
 uv pip install --dry-run --python 3.12 --target "$TMP/t" --no-build $FIND ./pkg
 ```
 
-`--no-build` 가 중요하다: 설치 파일(`.whl`)만으로 해석되지 않으면 소스 컴파일로 넘어가
-사용자 환경에서 실패한다. 플랫폼별로도 확인한다.
+`--no-build` 要求依赖通过 wheel 解析，避免回退到在用户环境中容易失败的源码编译。平台矩阵也需要检查：
 
 ```bash
-# 코어
+# 核心
 PLATS="aarch64-apple-darwin x86_64-apple-darwin
        x86_64-manylinux_2_28 aarch64-manylinux_2_28 x86_64-pc-windows-msvc"
-# GUI — 리눅스 하한이 코어보다 높다(Qt 설치본이 aarch64는 glibc 2.31 부터)
+# GUI：aarch64 的 Qt wheel 需要 glibc 2.31，下限高于核心。
 PLATS="aarch64-apple-darwin x86_64-apple-darwin
        x86_64-manylinux_2_28 aarch64-manylinux_2_31 x86_64-pc-windows-msvc"
 
-# 코어는 축이 둘이다 — 기본 설치와 [stt]. GUI는 앞의 것 하나만 본다.
-SPECS=(./pkg './pkg[stt]')          # 코어
-SPECS=(./pkg)                       # GUI
+# 选择与目标包对应的 PLATS 和 SPECS；不要依次赋值后误用最后一组。
+SPECS=(./pkg './pkg[stt]')          # 核心：基础安装和可选 STT 都检查
+SPECS=(./pkg)                       # GUI：检查基础安装
 
 for SPEC in "${SPECS[@]}"; do
   for PLAT in $PLATS; do
     for PY in 3.11 3.12 3.13 3.14; do
       uv pip install --dry-run --python "$PY" --python-platform "$PLAT" \
-         --target "$TMP/t" --no-build "$SPEC" >/dev/null 2>&1 \
+         --target "$TMP/t" --no-build $FIND "$SPEC" >/dev/null 2>&1 \
         && echo "ok   $SPEC $PLAT py$PY" || echo "FAIL $SPEC $PLAT py$PY"
     done
   done
 done
 ```
 
-기대 결과: 위 목록은 **두 축 모두 전부 통과**. 목록 밖의 알려진 미지원은 Windows
-ARM64(두 패키지 모두, `opencv-python-headless` 설치본 부재 — 무조건 의존이라
-`[stt]` 와 무관하다)와 리눅스 aarch64 glibc 2.31 미만(GUI).
-`macOS + 3.14` 는 `[stt]` 를 붙여도 백엔드가 붙지 않는다(mlx는 cp313까지,
-onnxruntime는 macOS cp314 부재) — **해석은 성공하고** `doctor` 가 그 능력이 없다고
-보고하는 것이 기대 동작이다. 그 밖의 조합이 실패하면 릴리스를 멈춘다.
+预期列表中的适用组合全部成功。已知不支持的组合包括 Windows ARM64（核心必需的 opencv-python-headless 无可用 wheel，与是否安装 [stt] 无关），以及 GUI 的 Linux aarch64 glibc 低于 2.31。
 
-여기서 눈으로 보기 어려운 것이 하나 더 있다: **기본 설치에 STT 백엔드가 딸려 오면
-안 된다**(딸려 와도 해석은 성공하므로 위 루프로는 안 보인다). 그쪽은
-`install-smoke.yml` 의 `resolve` 잡이 해석 결과에서 `mlx-whisper`·`faster-whisper`
-를 찾아 검사한다 — 손으로 볼 때는 `--dry-run` 출력(uv는 **stderr** 에 쓴다)에서
-그 두 이름을 확인한다.
+STT 平台条件以核心 pyproject.toml 为准：0.1.1 已支持 macOS 14 及以上的 Apple Silicon + Python 3.14 MLX；macOS Intel + Python 3.14 仍不安装 STT 后端。可选后端缺失时，预期是基础安装成功、doctor 报告该能力不可用。其他应支持组合若失败，停止发布。
 
-**GUI를 저장소 밖에서 점검할 때 주의**: `packages/gui/pyproject.toml` 에는
-`[tool.uv.sources]` 가 없어야 한다. 거기 있으면 uv가 워크스페이스를 찾다 실패한다
-(`references a workspace ... but is not a workspace member`). 그 선언은 루트
-`pyproject.toml` 에 있다.
+还要确认**基础安装没有引入 STT 后端**。即使意外引入，解析也可能成功，因此不能只看上面的循环。install-smoke.yml 的 resolve 任务会检查 mlx-whisper 和 faster-whisper；人工检查时查看 uv 写到 stderr 的 dry-run 结果。
 
-## 2. 빌드
+在工作区外检查 GUI 时，`packages/gui/pyproject.toml` 不应包含 `[tool.uv.sources]`。该声明属于根配置，否则 uv 会报 `references a workspace ... but is not a workspace member`。
+
+## 2. 构建
+
+在仓库根目录执行：
 
 ```bash
 rm -rf dist-release
 uv build --package "$PKG" --out-dir dist-release
 ```
 
-세 가지를 지킬 것.
+- 必须指定 `--package`。根配置没有 [project]，直接 uv build 不会构建成员包；--all-packages 会混入两个包的产物。
+- 使用独立的 dist-release，每次先确认目录位置再清理，避免旧构建混入，连续发布两个包时尤其如此。
+- 上传前检查并明确目标文件。下文的通配符仅适用于已清空、只含本次目标包产物的目录。
 
-- **`--package` 필수.** 맨몸 `uv build` 는 루트에 `[project]` 가 없어 멤버를 빌드하지
-  않는다. `--all-packages` 는 두 패키지를 한꺼번에 만들어 업로드 대상이 섞인다.
-- **`--out-dir dist-release`.** `dist/` 를 쓰면 과거 산출물과 나란히 남는다.
-  매번 지우고 새로 만든다. 두 패키지를 이어서 올릴 때 특히 위험하다.
-- **업로드는 파일을 명시**한다. glob 기본값에 맡기면 남아 있던 산출물이 함께 올라간다.
-
-## 3. 검사
+## 3. 检查发行文件
 
 ```bash
 uvx twine check --strict dist-release/*
 ```
 
-`--strict` 없이는 문제가 있어도 종료코드 0이라 게이트로 쓸 수 없다.
-
-메타데이터에서 **이 세 줄**을 눈으로 확인한다. 하나라도 없으면 올리지 않는다.
+使用 --strict 将警告也纳入发布检查。检查以下元数据，缺少任何一项都不上传：
 
 ```bash
 unzip -p dist-release/*.whl '*/METADATA' | \
@@ -147,29 +112,27 @@ unzip -p dist-release/*.whl '*/METADATA' | \
 # License-Expression: MIT
 # License-File: LICENSE
 # Description-Content-Type: text/markdown
-unzip -l dist-release/*.whl | grep licenses/LICENSE    # 본문 동봉 확인
+unzip -l dist-release/*.whl | grep licenses/LICENSE    # 确认许可证正文已打包
 ```
 
-GUI는 한 줄 더 본다 — 코어 의존이 제대로 찍혔는지.
+GUI 还需检查核心依赖：
 
 ```bash
 unzip -p dist-release/*.whl '*/METADATA' | grep '^Requires-Dist: analysis-video'
-# Requires-Dist: analysis-video<0.2,>=0.1
+# 范围应与 packages/gui/pyproject.toml 一致，当前为 >=0.1.1,<0.2。
 ```
 
-## 4. TestPyPI 리허설 (1회)
+## 4. TestPyPI 演练
 
-되돌릴 수 없는 업로드 전에 같은 파일로 한 번 연습한다.
+正式上传前，用同一组文件演练：
 
 ```bash
 uvx twine upload --repository testpypi dist-release/*
 ```
 
-토큰은 https://test.pypi.org/manage/account/token/ 에서 발급한다
-(`~/.pypirc` 또는 `TWINE_USERNAME=__token__ TWINE_PASSWORD=pypi-...`).
+在 <https://test.pypi.org/manage/account/token/> 创建测试站点令牌，通过本机的 ~/.pypirc 或 TWINE_USERNAME、TWINE_PASSWORD 配置；不要将令牌写入仓库或聊天记录。
 
-업로드 후 페이지 렌더링(README·라이선스·링크)을 확인하고, **워크스페이스 밖**에서
-설치까지 해 본다. TestPyPI에는 의존성이 없으므로 본 PyPI에서 가져오게 한다.
+上传后检查页面的 README、许可证和链接，并在工作区外安装。TestPyPI 通常不含完整依赖，需从正式 PyPI 补充：
 
 ```bash
 uvx --index-url https://test.pypi.org/simple/ \
@@ -177,211 +140,151 @@ uvx --index-url https://test.pypi.org/simple/ \
     analysis-video agent-guide | head -5
 ```
 
-여기서 보는 것은 두 가지다. `--version` 은 "설치·실행이 되는가"만 보지만
-`agent-guide` 는 **패키지에 소스가 다 들어갔는가**까지 본다 — 가이드는 모듈 상수에서
-import 시점에 조립되므로, 배포물에서 모듈이 하나 빠지면 여기서 죽는다.
+--version 只能确认可安装和启动；agent-guide 在导入时从模块常量组装，能暴露包内源码模块遗漏。
 
-`doctor` 도 함께 본다. **기본 설치에서도 종료코드 0** 이고, `capabilities`
-`speech-recognition` 이 `available: false` 로 나오는 것이 정상이다 — STT 백엔드는
-`[stt]` extra 라 기본 설치에 없고, 없는 것은 고장이 아니라 능력의 부재다
-(`cmd_doctor` 독스트링). 여기서 `ok: false` 나 종료코드 4가 나오면 **필수** 모듈이
-빠졌다는 뜻이고, 그것은 배포물이 깨졌다는 신호다.
+同时检查 doctor。基础安装应返回退出码 0、ok: true，并将 speech-recognition 报告为 available: false，因为 STT 属于可选依赖。缺少能力不是环境损坏。若 ok: false 或退出码 4，则需检查是否漏了必需模块。
 
 ```bash
 uvx --index-url https://test.pypi.org/simple/ \
     --extra-index-url https://pypi.org/simple/ \
-    analysis-video doctor          # ok: true · speech-recognition available: false
+    analysis-video doctor
 uvx --index-url https://test.pypi.org/simple/ \
     --extra-index-url https://pypi.org/simple/ \
-    'analysis-video[stt]' doctor   # available: true — 다만 326MB를 내려받는다
+    'analysis-video[stt]' doctor
+# 支持的环境应显示语音识别能力可用；历史实测完整安装下载约 326MB。
 ```
 
-## 5. 본 업로드
+这些是发行测试命令。日常使用应继续采用 README 中指定的 Git 来源；核对测试输出中的版本和来源，避免实际运行的是另一索引或缓存中的包。
+
+## 5. 正式上传
+
+确认 dist-release 只包含当前包、当前版本的目标文件后：
 
 ```bash
 uvx twine upload dist-release/*
 ```
 
-## 6. 발행 후 확인
+## 6. 发布后确认
 
 ```bash
-cd /tmp && uvx analysis-video@latest --version      # 워크스페이스 밖에서
+cd /tmp && uvx analysis-video@latest --version
 cd /tmp && uvx analysis-video@latest agent-guide | head -5
-cd /tmp && uvx analysis-video@latest doctor        # ok: true, 종료코드 0
-cd /tmp && uvx 'analysis-video[stt]@latest' doctor # 백엔드까지 (내려받기 326MB)
-cd /tmp && uvx analysis-video-gui@latest --help    # GUI를 올렸다면
+cd /tmp && uvx analysis-video@latest doctor
+cd /tmp && uvx 'analysis-video[stt]@latest' doctor
+cd /tmp && uvx analysis-video-gui@latest --help    # 发布了 GUI 时执行
 ```
 
-> `@latest` 를 붙이는 이유: `uvx` 는 이름만 주면 **이미 캐시에 있는 버전**을 재사용한다.
-> 방금 올린 버전을 확인하려는 자리에서 그것은 정확히 틀린 동작이다.
+使用 @latest 是为了检查新版本，避免仅传包名时复用缓存中的旧版本。
 
-- https://pypi.org/project/analysis-video/ (또는 `-gui`) 에서 README 렌더링·라이선스·
-  링크 확인
-- [`CHANGELOG.md`](../CHANGELOG.md) 의 해당 패키지 절 확인
-- 태그로 올렸다면 GitHub 릴리스 페이지에 배포물(`.whl`·`.tar.gz`)과 그 버전의
-  CHANGELOG 절이 실렸는지 확인 (아래 "자동화")
+- 在对应 PyPI 项目页面检查 README、许可证及链接。
+- 检查 [CHANGELOG.md](../CHANGELOG.md) 对应包和版本的章节。
+- 若通过标签发布，检查 GitHub Release 是否包含 .whl、.tar.gz 及该版本的更新说明。
 
-> ⚠️ **4~6번(수동 업로드)과 아래 자동화는 둘 중 하나만 한다.** 태그를 밀면 `release.yml` 이
-> 같은 버전을 다시 올리려 들고, `gh-action-pypi-publish` 는 `skip-existing` 기본값이 false 라
-> 400(File already exists)으로 잡이 빨갛게 끝난다. 이미 손으로 올렸다면 태그는 기록용으로만
-> 남기고(`git tag core-v0.1.0 && git push origin core-v0.1.0`) publish 잡의 실패를 무시하거나,
-> 애초에 아래 자동화 경로 하나만 쓴다.
+**手动上传和标签自动发布只选一条路径。** 手工上传后再推标签，release.yml 会尝试重复上传；gh-action-pypi-publish 默认不跳过已有文件，可能报 400（File already exists）。不要为补一个标签而重复执行上传流程。若只需记录已手动发布的版本，应先明确该标签是否会触发工作流及其后续影响。
 
-## 코어 → GUI 연속 릴리스
+## 核心 → GUI 连续发布
 
-첫 공개가 이 경우다. 두 패키지를 같은 날 올리며, **코어를 먼저 올리고 GUI를 곧바로
-잇는다.** 사이에 확인할 것이 하나 있어서 태그 두 개를 한 번에 밀면 안 된다:
-GUI는 코어를 **PyPI 색인에서** 가져가는데, 방금 올린 버전이 색인에 나타나기까지는
-시차가 있다.
+两个包同日发布时，先核心、后 GUI，中间检查索引传播。PyPI 项目页显示新版本，不代表依赖解析立即能取得该版本，因此不要同时推送两个标签。
 
-**밀기 전에 끝나 있어야 하는 것** (첫 공개는 버전을 올리지 않지만 아래는 똑같이 필요하다):
+发布前应完成：
 
-- **저장소가 이미 공개(public)여야 한다.** `packages/core/README.md` 는 PyPI 페이지가
-  되는데, PyPI는 상대 경로 이미지를 풀지 못하므로 그림을
-  `raw.githubusercontent.com/<소유자>/analysis-video/main/…` 절대 주소로 가리킨다.
-  저장소가 비공개면 그 주소가 404 라, **PyPI 페이지에 깨진 이미지가 박힌 채로 굳는다**
-  — 올린 버전의 메타데이터는 수정할 수 없다. 순서는 저장소 공개 → 태그다.
-- **코어의** pending publisher 등록 — 아래 "자동화 › 첫 공개 전에 한 번".
-  등록 전에 태그를 밀면 `publish` 잡이 인증에서 거부된다.
-  **GUI 는 여기서 등록할 수 없다** — 네 칸(소유자·저장소·워크플로·환경)이 코어와
-  같아서 PyPI 가 중복으로 막는다. 코어를 발행한 뒤 아래 3.5 번에서 등록한다.
-- `CHANGELOG.md` 의 두 패키지 절에서 `## [0.1.0] — 미발행` 의 `미발행` 을 **발행일**로
-  고친다. `changelog_section.py` 는 미발행 표기에 경고만 내고 통과시키므로(절이 없는
-  것과 날짜가 안 박힌 것은 다른 사고다) 이건 사람이 봐야 한다.
-- 저장소 루트 `SKILL.md` 생성 (아래 "버전 올리기" 3번). `ci.yml` 의 `changelog` ·
-  `skill-sync` 두 잡이 이 둘을 본다 — 태그를 밀기 전에 초록인지 확인한다.
+- 仓库已经公开。核心 README 中用于 PyPI 展示的图片是 raw.githubusercontent.com 绝对地址；私有仓库会使图片 404。先公开仓库，再发布。
+- 为核心登记 pending publisher，见[首次公开发布前登记](#首次公开发布前登记)。否则 publish 任务会因认证失败而停止。
+- 首次发布时，GUI 的 pending publisher 不能与核心以相同的所有者、仓库、工作流、环境组合同时登记；在核心发布后再登记 GUI。
+- 将两个包版本标题中的“未发布”替换为实际日期。changelog_section.py 对未发布标记只警告，不阻断；缺少章节与缺少日期不是同一种错误。
+- 重新生成根 SKILL.md，确认 CI 的 changelog、skill-sync 检查通过。
 
-0. **태그 대신 `dry_run` 을 먼저 돌린다.** 같은 `verify` 잡을 그대로 돌리되 업로드만
-   건너뛴다(`publish` 는 태그 push 에서만 돈다).
+0. **先运行 dry_run。** 使用相同 verify 任务但不上传；publish 只在标签推送时运行。
+
    ```bash
-   gh workflow run release.yml -f package=core -f dry_run=true    # gui 도 각각
+   gh workflow run release.yml -f package=core -f dry_run=true
+   # GUI 也单独运行一次，将 package 改为 gui。
    ```
-   **지역에서 초록인 것이 러너에서 초록이라는 보장은 없다.** 0.1.0 에서 두 번 겪었다 —
-   러너는 `run:` 을 `bash -e`(bash 5)로 돌리는데 macOS 의 bash 3.2 는 같은 코드에서
-   다르게 움직여, 검사가 **통과해야 할 조합에서** 실패했다. 태그를 밀고 나서 알면
-   태그를 지웠다 다시 다는 일이 되고, 그 사이 `publish` 가 이미 돌았다면 되돌릴 수
-   없다. `dry_run` 은 몇 분이면 끝난다.
-1. **코어 태그를 민다.** 두 태그는 **같은 커밋**에 단다 — 사이에 `pyproject.toml` 을
-   고치면 `release.yml` 의 "태그 · pyproject 버전 · CHANGELOG 절" 검사가 어긋난다.
+
+   本地通过不代表 CI 通过。0.1.0 曾因 macOS Bash 3.2 与 runner Bash 5 的行为差异，以及 runner 的 bash -e 语义，在本应通过的组合上失败。先 dry-run，可避免推标签后再修改标签，甚至上传已发生而无法原地覆盖。
+
+1. **推核心标签。** 当两个包的版本声明已同时准备好时，两标签可指向同一提交；期间不要随意修改版本声明，否则标签、pyproject 和 CHANGELOG 会不一致。
+
    ```bash
-   git tag core-v0.1.0 && git push origin core-v0.1.0
+   git tag core-v0.1.1 && git push origin core-v0.1.1
    ```
-2. **코어의 release 워크플로가 끝날 때까지 기다린다.** `publish` 잡이 초록이어야
-   한다. 실패했으면 GUI 태그를 밀지 않는다 — 없는 코어를 요구하는 GUI가 색인에
-   남는다.
-3. **색인 전파를 확인한다.** PyPI 프로젝트 페이지에 버전이 보이는 것과, 버전 계산이
-   그것을 잡는 것은 다른 일이다. 확인은 **워크스페이스 밖**에서, 캐시를 무시하고:
+
+   版本号仅为格式示例，实际发布使用尚未发布的目标版本，不重复创建已有标签。
+
+2. **等待核心 release 工作流成功。** publish 失败时不要继续推 GUI 标签，否则可能留下依赖不存在核心版本的 GUI。
+
+3. **检查索引传播。** 在工作区外忽略旧缓存，范围必须与 GUI pyproject 声明一致：
+
    ```bash
    cd /tmp && uv pip install --dry-run --refresh --no-deps --no-build \
-     --python 3.12 --target /tmp/coregate 'analysis-video>=0.1,<0.2'
-   # + analysis-video==0.1.0  ← 이 줄이 나오면 통과 (uv는 이 목록을 stderr에 쓴다)
+     --python 3.12 --target /tmp/coregate 'analysis-video>=0.1.1,<0.2'
+   # 输出应出现满足范围的目标核心版本；uv 将解析清单写入 stderr。
    ```
-   따옴표 안의 범위는 `packages/gui/pyproject.toml` 의 선언과 **같아야 한다** —
-   그것이 GUI가 실제로 요구하는 것이다. 보통 1분 안에 잡힌다.
-   - **3.5 (첫 공개에서만) GUI 의 pending publisher 를 지금 등록한다.**
-     https://pypi.org/manage/account/publishing/ 에서 `analysis-video-gui` 로,
-     나머지 네 칸은 코어와 같은 값. 2번이 끝나야 코어가 pending 목록에서 빠져
-     이 자리가 열린다(위 "첫 공개 전에 한 번" 의 세 번째 항목). 이미 발행된
-     뒤의 GUI 릴리스에서는 건너뛴다 — 그때는 프로젝트 설정 화면에 이미 있다.
-4. **GUI 태그를 민다.**
+
+   **3.5，仅首次发布：此时登记 GUI pending publisher。** 在 <https://pypi.org/manage/account/publishing/> 填写 analysis-video-gui，其余四项与核心相同。核心成功发布后才会从 pending 列表移出，释放该组合；已发布过的 GUI 从项目设置管理，无需重复。
+
+4. **推 GUI 标签。**
+
    ```bash
-   git tag gui-v0.1.0 && git push origin gui-v0.1.0
+   git tag gui-v0.1.1 && git push origin gui-v0.1.1
    ```
-   `release.yml` 의 `(gui) 코어가 색인에서 실제로 해석되는가` 스텝이 3번과 같은
-   검사를 30초 간격 10회(최대 5분)까지 재시도한다. 그래도 안 되면 잡이 멈추고
-   아무것도 업로드되지 않는다 — 순서 규칙은 문서가 아니라 이 게이트가 지킨다.
-5. **둘 다 확인한다.** 위 "6. 발행 후 확인" 을 두 패키지에 대해 돌린다. GUI는
-   설치 자체가 코어를 색인에서 끌어오므로, `uvx analysis-video-gui --help` 가
-   성공하면 두 패키지가 실제로 맞물린 것이다.
 
-코어의 메이저·마이너가 올라 GUI의 `<0.2` 상한을 넘게 되면 GUI의 지정자도 함께
-고쳐야 하고, 그때는 **코어를 올린 뒤 GUI 지정자를 고친 커밋에** `gui-v*` 태그를 단다
-(3번에서 확인하는 범위도 새 지정자다).
+   release.yml 的“验证 GUI 所需核心可从索引解析”步骤按 30 秒间隔最多尝试 10 次。仍失败则停止，不上传任何 GUI 文件；发布顺序由这个实际检查约束。
 
-## 버전 올리기
+5. **分别执行发布后检查。** GUI 安装会从索引取得核心，因此 GUI --help 成功也验证了两个包的依赖可以组合。
 
-버전은 **패키지별로 따로** 올린다. GUI만 고쳤으면 GUI만 올린다.
-(`analysis_video.__version__` 은 설치 메타데이터에서 읽으므로 따로 고칠 것이 없다.)
+若核心主次版本超出 GUI 的 <0.2 上限，需更新 GUI 依赖范围；此时先发布新核心，再在更新 GUI 约束的提交上创建 gui-v* 标签，索引检查也应使用新范围。
 
-1. 해당 패키지의 `pyproject.toml` 에서 `version` 수정
-2. `CHANGELOG.md` 의 **그 패키지 절** 맨 위에 `## [<버전>] — <날짜>` 를 새로 연다
-   (그때까지 쌓인 항목을 `## [Unreleased]` 아래 모아 두었다면 그 제목을 바꾸면 된다).
-   `release.yml` 이 태그를 받으면 **그 제목의 절을 찾아** 릴리스 노트로 쓰므로, 절이
-   없으면 업로드 **전에** 잡이 멈춘다(`.github/scripts/changelog_section.py`).
-3. 코어를 올렸다면 **저장소 루트의 `SKILL.md` 를 다시 만든다** — 그 파일에 생성 시점의
-   버전이 박히고, `ci.yml` 의 `루트 SKILL.md 가 생성 결과와 같은가` 잡이 대조한다.
+## 升级版本
+
+两个包独立升版；只改 GUI 就只升 GUI。analysis_video.__version__ 读取安装元数据，无需另改。
+
+1. 更新目标包 pyproject.toml 的 version。
+2. 在 CHANGELOG 对应包章节顶部新增 `## [<版本>] — <日期>`，或将已积累条目的 [Unreleased] 标题改为实际版本。release.yml 通过 changelog_section.py 提取该节，找不到会在上传前停止。
+3. 核心升级后重新生成根 SKILL.md。该文件包含生成时版本，CI 会对照模板生成结果。
+
    ```bash
    uv run --package analysis-video analysis-video install-skill --dir "$(mktemp -d)"
-   # 출력 JSON의 path 가 가리키는 파일을 저장소 루트 SKILL.md 로 덮는다
+   # 将输出 JSON 的 path 指向的文件复制为仓库根 SKILL.md。
    ```
-4. `uv lock` (워크스페이스 잠금 갱신)
-5. 위 1~6 반복
-6. 태그는 `core-v<버전>` 또는 `gui-v<버전>`
 
-## 자동화
+   同步供其他仓库使用的生成副本；中文译本需单独维护。
+4. 执行 uv lock 更新工作区锁文件。
+5. 执行上述检查与所选择的发布路径。
+6. 使用 core-v<版本> 或 gui-v<版本> 标签。
 
-`.github/workflows/release.yml` 하나가 두 계열 태그(`core-v*`, `gui-v*`)를 모두
-받는다. 태그 접두사로 대상을 판별하므로 패키지별 파일 복사가 없다 — 메타데이터
-게이트가 한 곳에만 있어 한쪽만 낡는 사고가 안 난다. 수동 실행(`workflow_dispatch`)
-에서는 대상을 골라 `dry_run` 으로 검사만 돌릴 수 있다.
+## 自动化
 
-태그 하나가 하는 일은 셋이다: **검사 → PyPI 업로드 → GitHub 릴리스 생성.**
-마지막 잡(`github-release`)이 배포물(`.whl`·`.tar.gz`)과 그 버전의 CHANGELOG 절을
-릴리스 페이지에 올린다. 제목은 `analysis-video 0.1.0` 처럼 **배포물 이름 + 버전**이다 —
-태그 계열이 둘이라 `core-v0.1.0` 만으로는 목록에서 어느 패키지인지 읽히지 않는다.
-`Latest` 배지는 코어에만 붙인다(이 저장소의 대표는 코어 CLI다).
-잡 산출물(`actions/upload-artifact`)은 90일 뒤 만료되고 로그인해야 받을 수 있어
-배포물의 영구 사본이 되지 못한다 — 그 자리가 릴리스 페이지다.
+同一个 .github/workflows/release.yml 接收 core-v* 与 gui-v*，根据前缀选择包，避免复制两套元数据检查后产生漂移。workflow_dispatch 可选择包并仅运行 dry_run。
 
-### 첫 공개 전에 한 번: PyPI 쪽 등록
+标签流程依次为：**验证 → 上传 PyPI → 创建 GitHub Release**。github-release 任务上传 .whl、.tar.gz，并将该版本 CHANGELOG 作为正文；标题使用“发行包名称 + 版本”，例如 analysis-video 0.1.1。只有核心设置 Latest 标记。Actions 的构建附件有保留期限，原配置为 90 天，且下载条件不同，不能替代 Release 中的长期发行文件。
 
-PyPI Trusted Publishing(OIDC 기반, 토큰 없는 게시)이라 비밀값이 필요 없다. 다만
-**두 프로젝트 각각**에 대해 등록이 필요하고, **아직 발행되지 않은 이름은 등록하는
-자리가 다르다.** 그리고 이 저장소에서는 **둘을 한꺼번에 등록할 수 없다**(아래 세
-번째 항목) — 미리 다 해 두고 시작하는 그림이 아니다.
+### 首次公开发布前登记
 
-- 미발행 프로젝트 → 계정 사이드바의 **pending publisher(발행 대기 게시자)**:
-  https://pypi.org/manage/account/publishing/
-- 이미 발행된 프로젝트 → 그 프로젝트의 설정 화면
-  (`pypi.org/manage/project/<패키지>/settings/publishing/`).
-  **이 화면은 프로젝트가 존재해야 생긴다** — 첫 공개 전에는 열 수 없다.
+工作流使用 PyPI Trusted Publishing（OIDC，无需长期发布令牌）。两个项目分别登记，未发布名称和已有项目的入口不同：
 
-어느 쪽이든 넣는 값은 같다: 저장소 소유자·저장소 이름, 워크플로 파일명
-(`release.yml`), 환경명(`pypi`).
+- 尚未发布：账户的 pending publisher 页面，<https://pypi.org/manage/account/publishing/>。
+- 已发布：项目设置，`pypi.org/manage/project/<包名>/settings/publishing/`。项目不存在时没有此页面。
 
-세 가지를 알고 있어야 한다.
+两者填写的字段相同：仓库所有者、仓库名称、工作流文件 release.yml、环境名称 pypi。应填写实际准备发布的仓库信息，不照抄其他人的所有者。
 
-- **pending publisher 는 이름을 예약하지 않는다.** 등록해 두어도 그 이름이 잠기지
-  않고, 다른 사람이 먼저 같은 이름을 올리면 이름은 그쪽 것이 된다. 이름을 확보하는
-  유일한 방법은 실제로 올리는 것뿐이다.
-- 첫 업로드가 성공하는 순간 pending publisher 는 그 프로젝트의 일반 trusted
-  publisher 로 자동 전환된다. 그 뒤로는 프로젝트 설정 화면에서 관리한다.
-- **pending publisher 는 (소유자 · 저장소 · 워크플로 · 환경) 조합이 고유해야 한다 —
-  이 저장소는 그 넷이 두 패키지에서 완전히 같으므로 둘을 한꺼번에 등록할 수 없다.**
-  두 번째를 넣으면 빨간 배너로 거부된다: *"A pending trusted publisher matching this
-  configuration has already been registered for a different project name."*
-  0.1.0 첫 공개에서 실제로 막혔다.
+需要理解三点：
 
-  해결은 **순서**다. 위 두 번째 항목이 그대로 답이 된다 — 코어를 발행하면 그
-  pending 등록이 일반 publisher 로 전환되면서 pending 목록에서 빠지고, 그러면 같은
-  조합이 비어 GUI 를 등록할 수 있다. 즉 아래 "코어 → GUI 연속 릴리스" 사이에
-  **사람이 한 번 들어가는 지점이 하나 있다.**
+- Pending publisher 不预留包名，其他人仍可能先发布同名项目。
+- 首次上传成功后，pending 登记自动转成项目的普通 trusted publisher，之后由项目设置管理。
+- Pending 登记要求“所有者、仓库、工作流、环境”组合唯一。本工作流两包使用相同组合，同时登记第二个会收到配置已被另一项目名称登记的错误。0.1.0 首次发布曾遇到此问题。
 
-  ```
-  ① analysis-video 를 pending 으로 등록        ← 여기까지만 미리 된다
-  ② core-v* 태그 → 코어 발행
-     └ analysis-video 가 일반 publisher 로 전환, pending 목록이 빔
-  ③ analysis-video-gui 를 pending 으로 등록    ← 사람 손. ②보다 먼저는 불가능
-  ④ gui-v* 태그 → GUI 발행
-  ```
+按顺序处理：
 
-  패키지가 셋 이상으로 늘면 같은 자리에서 또 막힌다. 그때도 이 순서로 하나씩
-  풀거나, `publish` 잡을 패키지별로 쪼개 환경명을 `pypi` · `pypi-gui` 처럼 나눠
-  조합을 다르게 만든다(그러면 미리 전부 등록할 수 있다. 대신 되돌릴 수 없는
-  업로드 경로의 YAML 을 손대는 일이라, 릴리스 당일이 아니라 미리 고칠 것).
+```text
+① 将 analysis-video 登记为 pending publisher
+② 推 core-v* 标签，发布核心
+   └ 核心转为普通 publisher，从 pending 列表移出
+③ 将 analysis-video-gui 登记为 pending publisher
+   └ 这一步需要人工登记，必须在②成功之后
+④ 推 gui-v* 标签，发布 GUI
+```
 
-`release.yml` 의 `publish` 잡은 `pypi` 환경(environment)에서 돈다. 이 환경은 **손으로
-만들지 않아도 된다** — 워크플로가 처음 그 이름을 쓰는 순간 GitHub이 보호규칙 없이
-만든다(0.1.0 이 그렇게 만들어졌다). 다만 PyPI 등록의 환경명 칸과 **글자가 같아야**
-하고, 다르면 업로드가 인증에서 거부된다. 승인자를 걸어 두면 업로드 직전에 사람이
-한 번 더 막을 수 있다 — 저장소 Settings › Environments › `pypi` 에서 건다.
+增加第三个包时，同一组合仍有此限制。可继续依次发布，也可提前将发布任务和环境拆成 pypi、pypi-gui 等不同组合；后者涉及真实上传路径，应在发布日前单独修改并验证。
+
+publish 任务使用名为 pypi 的 GitHub environment。首次引用时可自动创建；名称必须与 PyPI 登记完全一致，否则认证失败。若需要人工审批，可在仓库 Settings → Environments → pypi 配置保护规则。

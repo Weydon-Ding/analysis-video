@@ -7,16 +7,13 @@
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
 
-<!-- max-image-preview:large 는 검색 결과에 큰 썸네일을 허용한다. 이게 없으면 Google 은
-     기본값(standard)으로 작은 썸네일만 쓰거나 아예 쓰지 않는다. -->
+<!-- max-image-preview:large 允许搜索结果使用大缩略图。 -->
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 
-<!-- 언어별로 실제 URL 이 나뉘어 있다. 한 URL 안에서 자바스크립트로 언어를 바꾸면
-     크롤러는 두 언어가 섞인 문서 하나를 보게 되고, 어느 쪽 언어로도 제대로 색인되지
-     않는다. x-default 는 "언어가 매칭되지 않는 나머지 전부"가 갈 곳이다. -->
+<!-- 各语言使用独立 URL，避免爬虫混合索引；x-default 指向未匹配语言的默认页。 -->
 <link rel="canonical" href="{{canonical}}">
 <link rel="alternate" hreflang="en" href="{{href_en}}">
-<link rel="alternate" hreflang="ko" href="{{href_ko}}">
+<link rel="alternate" hreflang="zh" href="{{href_zh}}">
 <link rel="alternate" hreflang="x-default" href="{{href_en}}">
 
 <meta property="og:type" content="website">
@@ -40,8 +37,7 @@
 <meta name="theme-color" content="#0a0d12">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230a0d12'/%3E%3Crect x='20' y='20' width='14' height='60' fill='%233ddbc8'/%3E%3Crect x='44' y='22' width='36' height='11' fill='%23d5dae2'/%3E%3Crect x='44' y='44' width='36' height='11' fill='%23d5dae2'/%3E%3Crect x='44' y='66' width='22' height='11' fill='%23d5dae2'/%3E%3C/svg%3E">
 
-<!-- CSS 는 별도 요청 없이 인라인으로 들어온다(site/build.py 가 style.css 를 여기에 넣는다).
-     렌더링을 막는 요청이 하나도 없어야 LCP 가 첫 응답 하나로 끝난다. -->
+<!-- 构建时内联 style.css，避免阻塞渲染的额外请求。 -->
 <style>{{style}}</style>
 
 {{jsonld}}
@@ -76,7 +72,7 @@
 </footer>
 
 <script>
-// 설치 명령 복사. 이 페이지의 유일한 상호작용이라 파일을 따로 두지 않는다.
+// 复制安装命令，这是页面唯一交互，无需独立脚本文件。
 document.querySelectorAll('.copy').forEach(function (btn) {
   btn.addEventListener('click', function () {
     var code = btn.parentElement.querySelector('code');
@@ -94,9 +90,7 @@ document.querySelectorAll('.copy').forEach(function (btn) {
 });
 </script>
 
-<!-- Cloudflare Web Analytics — 이 페이지의 유일한 외부 요청.
-     태그 전문과 프로덕션 게이트는 site/build.py 의 CF_BEACON 에 있다.
-     프로덕션 빌드가 아니면 이 자리는 빈 문자열이 된다. -->
+<!-- Cloudflare 统计脚本及生产环境开关由 build.py 管理；非生产构建不插入。 -->
 {{analytics}}
 
 </body>

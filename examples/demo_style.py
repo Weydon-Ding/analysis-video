@@ -1,68 +1,46 @@
-"""데모 자산의 공통 표기 — 화면 크기·팔레트·글꼴.
+"""演示素材共用的尺寸、配色和字体。
 
-영상(make_demo_video.py)과 산출물 예시 그림(make_context_figure.py)이 같은 색과
-같은 글꼴을 쓰게 하려고 한 군데 모았다. 두 스크립트가 각자 색을 적어 두면 한쪽만
-고쳤을 때 같은 문서에 실린 두 그림의 계열이 갈린다.
-
-**글꼴은 Pillow가 안고 다니는 Aileron 하나만 쓴다**(`ImageFont.load_default(size=)`).
-시스템 글꼴(macOS의 SF, 리눅스의 DejaVu …)을 쓰면 만드는 사람의 기계마다 글자
-모양·너비가 달라져 "같은 스크립트 → 같은 그림"이 깨지고, 저장소에 글꼴 파일을
-넣으면 그 파일의 라이선스를 따로 져야 한다. 대신 이 글꼴에는 한글 글리프가 없어
-데모 영상의 슬라이드와 자막은 영어로 적는다.
-"""
+make_demo_video.py 与 make_context_figure.py 共用此处的视觉定义，避免同一文档中的图片风格不一致。字体仅使用 Pillow 自带的 Aileron（ImageFont.load_default(size=)），防止系统字体差异破坏可复现性，也无需额外分发字体许可证。该字体不包含中韩文字形，因此演示幻灯片和字幕使用英文。"""
 from functools import cache
 
 from PIL import ImageFont
 
-# 데모 영상의 화면 크기. 720p인 이유는 두 가지다 — 추출된 프레임을 그대로 문서에
-# 실어도 읽히고, 정지 화면 위주라 이 해상도에서도 파일이 수백 KB에 머문다.
+# 演示视频使用 720p：提取帧可直接放入文档阅读，且静态幻灯片为主时文件仍只有数百 KB。
 WIDTH, HEIGHT = 1280, 720
 
-# 밝은 계열로 고정한다. 검출기의 내용량 게이트(overlay.content_area)는 배경
-# 중앙값에서 떨어진 픽셀의 **면적**을 보므로 밝기 자체가 조건은 아니지만,
-# 문서에 실릴 그림이라 인쇄·라이트 테마에서 그대로 읽히는 쪽이 낫다.
-BG = (250, 250, 248)        # 종이색 배경
-PANEL = (240, 241, 237)     # 본문 안의 얕은 패널
-INK = (28, 34, 46)          # 본문 글자
-MUTED = (108, 116, 130)     # 보조 설명
-ACCENT = (15, 110, 110)     # 제목 밑줄·강조 (청록)
-WARM = (176, 84, 20)        # 두 번째 강조 (주황)
-RULE = (214, 217, 211)      # 얇은 구분선
+# 使用浅色系。内容量筛选按偏离背景中位数的像素面积判定，不要求特定亮度；浅色更适合文档打印和浅色主题。
+BG = (250, 250, 248)        # 纸张色背景
+PANEL = (240, 241, 237)     # 正文中的浅色面板
+INK = (28, 34, 46)          # 正文文字
+MUTED = (108, 116, 130)     # 辅助说明
+ACCENT = (15, 110, 110)     # 标题下划线与强调色（青绿）
+WARM = (176, 84, 20)        # 第二强调色（橙色）
+RULE = (214, 217, 211)      # 细分隔线
 
 
 @cache
 def font(size: int) -> ImageFont.FreeTypeFont:
-    """Pillow 내장 글꼴을 지정 크기로.
-
-    `load_default(size=...)`는 Pillow 10.1 부터다. 그 아래에서는 크기 인자를 받지
-    않는 비트맵 글꼴이 돌아오는데, 조용히 그걸 쓰면 글자만 개미만 하게 나온 그림이
-    산출물로 남는다. 폴백하지 않고 멈춘다.
-    """
+    """按指定字号加载 Pillow 内置字体。`load_default(size=...)` 从 Pillow 10.1 起可用；旧版会返回不支持字号的位图字体，导致文字过小，因此不静默回退。"""
     try:
         return ImageFont.load_default(size=size)
-    except TypeError as exc:  # pragma: no cover - 옛 Pillow에서만
+    except TypeError as exc:  # pragma: no cover - 仅旧版 Pillow 会进入此分支
         raise SystemExit(
-            "Pillow 10.1 이상이 필요합니다 (ImageFont.load_default(size=...)). "
-            "`uv sync` 로 워크스페이스 환경을 맞춰 주세요."
+            "需要 Pillow 10.1 或更新版本（ImageFont.load_default(size=...)）。"
+            "请运行 `uv sync` 同步工作区环境。"
         ) from exc
 
 
 def text(draw, xy, s: str, size: int, fill=INK, anchor: str = "la") -> None:
-    """글자 한 줄. anchor는 Pillow 표기 그대로다 (la=왼쪽 위, ls=왼쪽 baseline).
-
-    ASCII 밖의 글자는 **그리지 않고 멈춘다.** Aileron 에 없는 글리프는 예외 없이
-    빈 네모(두부)로 그려지는데, 그림은 정상적으로 만들어지고 산출물이 된 뒤에야
-    눈으로 발견된다 — 실제로 푸터의 em dash(—)가 그렇게 한 번 실려 나갔다.
-    """
+    """绘制单行文字；anchor 沿用 Pillow 语义（la 为左上，ls 为左侧基线）。不绘制 ASCII 之外的字符，遇到即停止。Aileron 缺少的字形会变成空方框且不报错，必须提前发现，避免错误图片进入文档。"""
     bad = [c for c in s if not c.isascii()]
     if bad:
         raise ValueError(
-            f"내장 글꼴에 없는 글자라 빈 네모로 그려집니다: {bad!r} (문장: {s!r}). "
-            "ASCII 로 바꿔 주세요 — em dash 는 '-', 가운뎃점은 '/' 등."
+            f"内置字体不包含这些字符，将显示为空方框：{bad!r}（文本：{s!r}）。"
+            "请改用 ASCII：例如将长破折号改为 '-'，间隔点改为 '/'。"
         )
     draw.text(xy, s, font=font(size), fill=fill, anchor=anchor)
 
 
 def text_width(s: str, size: int) -> float:
-    """그려질 너비 — 판서 슬라이드의 커서 위치와 그림의 연결선이 이 값을 쓴다."""
+    """返回绘制宽度，供板书游标定位和图片连接线布局使用。"""
     return font(size).getlength(s)

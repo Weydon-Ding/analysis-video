@@ -1,37 +1,20 @@
-"""사건 판단 — 세 시계열에서 "언제 화면이 바뀌었나"와 "어디서 찍을 것인가"를 정한다.
+"""事件判定：从三条时间序列决定画面变化时间和截图位置，无需解码。
 
-디코드를 하지 않는다. signals가 만든 시계열만 보고 판단하므로 임계를 바꿔 다시
-돌리는 데 몇 밀리초면 된다.
+将事件识别和截图位置选择分开，调整阈值只需毫秒级计算。旧实现先锁定过渡再等待稳定，截图最多滞后 2.54 秒，还会吞掉等待期间的其他峰值。现在以峰值本身定义事件，仅在附近选图。
 
-**2단계로 나눈 이유.** 이전 구조는 "언제"와 "어디서"가 한 덩어리였다 — 임계를
-넘으면 전환 시작으로 걸어 잠그고, 움직임이 잦아들 때까지 기다렸다가 그 자리에서
-찍었다. 그래서 촬영 지점이 사건에서 멀어졌다(실측 video1 최대 2.54초). 애니메이션
-처럼 계속 움직이는 영상에서는 '잦아드는 순간'이 언제 올지 알 수 없기 때문이다.
-게다가 걸어 잠그는 동안 일어난 다른 봉우리는 통째로 삼켜졌다.
-
-지금은 사건을 **봉우리 자체**로 정의한다. 그러면 촬영 지점이 사건에서 멀어질 수
-없다 — 사건 주변에서만 고르기 때문이다.
-
-한 번의 화면 전환이 세 신호에 동시에, 또 여러 프레임에 걸쳐 봉우리를 만들므로
-가까운 봉우리들은 하나의 사건으로 묶는다. 대표 시각은 **가장 이른 봉우리** —
-변화가 시작된 순간이 그 사건의 시각이다.
-"""
+一次转场可能在多个信号和相邻帧上产生峰值；将邻近峰值合并，以最早峰值代表变化开始。"""
 import numpy as np
 
-# 순간 변화율은 늘 자잘하게 출렁여서 임계(안정 판정선)를 그대로 봉우리 기준으로
-# 쓰면 수백 개가 잡힌다. 사건으로 볼 만한 것은 그보다 확연히 큰 스파이크다.
+# 瞬时变化率经常小幅波动，事件峰值应使用明显高于稳定阈值的尖峰标准。
 RATE_PEAK_MULTIPLE = 8.0
-# 이 안에 든 봉우리들은 한 번의 화면 전환으로 본다. 컷은 1~3프레임에 걸쳐
-# 봉우리를 만들고 세 신호가 서로 몇 프레임씩 어긋나 봉우리를 낸다.
+# 此距离内的峰值归为同一转场：切换及不同信号的响应可能相差数帧。
 MERGE_WINDOW = 0.5
-# 촬영 지점을 찾아 헤맬 최대 시간. 계속 움직이는 영상에서는 '조용한 프레임'이
-# 영영 안 올 수 있는데, 그때 멀리까지 가면 다른 화면을 찍게 된다.
+# 寻找截图位置的最大时间范围，避免持续动画使搜索越过当前画面。
 SETTLE_LIMIT = 1.0
 
 
 def _peaks(series: np.ndarray, height: float) -> np.ndarray:
-    """height를 넘는 국소 최대의 인덱스. scipy 없이 이웃 비교로 낸다 —
-    같은 값이 이어지는 평평한 봉우리는 그 시작을 대표로 삼는다."""
+    """返回超过 height 的局部最大值索引。无需 scipy；平台峰取最早位置。"""
     if len(series) < 3:
         return np.zeros(0, dtype=int)
     s = np.asarray(series, dtype=float)
@@ -46,7 +29,7 @@ def find(measured: dict, *, anchor_threshold: float, rate_threshold: float,
          cut_area_threshold: float, extra_times=None,
          merge_window: float = MERGE_WINDOW,
          settle_limit: float = SETTLE_LIMIT) -> list[dict]:
-    """사건 목록. 각 사건은 시각·집어낸 신호·촬영 두 지점(직전/직후)을 갖는다."""
+    """返回事件列表，每项含时间、触发信号及事件前后两个截图位置。"""
     ts = np.asarray(measured["time_series"], dtype=float)
     if len(ts) == 0:
         return []
@@ -66,7 +49,7 @@ def find(measured: dict, *, anchor_threshold: float, rate_threshold: float,
         return []
     tagged.sort()
 
-    # 가까운 봉우리 묶기 — 대표는 가장 이른 것(변화가 시작된 순간)
+    # 合并邻近峰值，以最早峰值（变化开始）为代表。
     clusters: list[dict] = []
     for i, sig in tagged:
         if clusters and ts[i] - ts[clusters[-1]["index"]] <= merge_window:
@@ -94,13 +77,9 @@ def find(measured: dict, *, anchor_threshold: float, rate_threshold: float,
 
 def _settled(rate: np.ndarray, ts: np.ndarray, start: int, step: int,
              bound: int, rate_threshold: float, settle_limit: float) -> int:
-    """start에서 step 방향으로 '조용한 프레임'을 찾는다.
+    """从 start 沿 step 方向寻找平静帧。
 
-    못 찾으면 훑은 범위에서 **가장 조용했던** 프레임을 쓴다. 빈손으로 돌아오면
-    그 화면의 그림을 통째로 잃는데, 애니메이션 영상에서는 임계 아래로 내려가는
-    프레임이 아예 없는 구간이 흔하다 — 완벽한 정지가 아니어도 가장 나은 한 장은
-    있다. bound(이웃 사건)를 넘지 않는 것이 더 중요하다: 넘으면 다른 화면을 찍는다.
-    """
+若没有满足阈值的帧，使用搜索范围内变化最小的一帧，避免丢失整幅画面。绝不能越过邻近事件 bound，否则会截取其他画面。"""
     i = start
     best = start
     while True:

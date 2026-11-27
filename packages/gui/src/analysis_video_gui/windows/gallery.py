@@ -1,11 +1,4 @@
-"""갤러리 창 — 추출 프레임 전체를 썸네일 그리드로. 클릭 = 그 시각으로 seek.
-
-R 토글 시 탈락 프레임(frames/rejected/)도 ✗ 표시와 사유를 달고 나타난다 —
-"왜 버려졌는지"를 이미지로 직접 확인하는 창구.
-
-썸네일은 GUI 스레드에서 디코드하되 청크 단위로 나눠 넣는다: 전량 동기 디코드는
-프레임이 수백 장인 긴 영상에서 창을 수 초간 얼리고, R 토글마다 반복된다.
-"""
+"""图库以缩略图网格展示所有帧，点击跳转；R 可显示带原因的淘汰帧。GUI 分批解码缩略图，避免长视频大量图片使窗口冻结。"""
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import QLabel, QListWidget, QListWidgetItem, QVBoxLayout
@@ -15,7 +8,7 @@ from ..session import Session, source_label
 from . import ChildWindow, fmt_time
 
 THUMB = QSize(192, 108)
-CHUNK = 12  # 한 틱에 디코드할 썸네일 수
+CHUNK = 12  # 每次定时处理的缩略图数。
 
 
 class GalleryWindow(ChildWindow):
@@ -46,7 +39,7 @@ class GalleryWindow(ChildWindow):
         self._populate()
 
     def retranslate(self) -> None:
-        """캡션이 항목마다 박혀 있어 다시 채우는 것 말고는 방법이 없다."""
+        """每项保存独立标题，切换语言后重新填充。"""
         self._populate()
 
     def _on_item_clicked(self, item) -> None:
@@ -86,7 +79,7 @@ class GalleryWindow(ChildWindow):
             f, is_rejected = self._queue.pop(0)
             star = "◐" if "screen-end" in f["sources"] else ""
             if is_rejected:
-                # reject_reason은 파이프라인이 조립한 진단 코드 — 원문 그대로 (i18n 주석 참조)
+                # 淘汰原因保留核心诊断代码原文，见本地化说明。
                 caption = f"✗{star} {fmt_time(f['time'])}\n{f['reject_reason']}"
             else:
                 sources = "+".join(source_label(s) for s in f["sources"])

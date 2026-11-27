@@ -1,12 +1,6 @@
-"""현지화 회귀 — 카탈로그 완전성과 언어 전환의 실제 반영.
-
-이 테스트가 막는 것은 두 가지 조용한 고장이다:
-① 카탈로그에 없는 키를 화면에 내보내기(=UI에 날 키가 뜬다),
-② 창 하나가 retranslate를 빠뜨려 그 창만 옛 언어로 남기.
-둘 다 실행해 보기 전에는 티가 안 나고, 여섯 창을 세 언어로 눈으로 돌려보는
-검증은 반복되지 않는다.
-"""
+"""本地化回归检查目录完整性与所有窗口切换，防止原始键显示或某窗口漏掉 retranslate。"""
 import re
+from string import Formatter
 from pathlib import Path
 
 from analysis_video_gui import i18n, origin
@@ -20,15 +14,44 @@ from analysis_video_gui.windows.timeline import LANE_TICK_KEYS, TOOLS, _lane_tic
 SRC = Path(__file__).resolve().parents[1] / "src" / "analysis_video_gui"
 ALL_WINDOWS = [wid for wid, _ in REGISTRY]
 
-# tr("키"...) / tr('키'...) 의 리터럴 첫 인자. f-string으로 조립하는 호출
-# (tr(f"tool.{key}.hint") 등)은 잡히지 않으므로 아래에서 따로 못박는다.
+
+def test_chinese_placeholders_match_english():
+    def fields(text):
+        return sorted((name, spec, conv) for _, name, spec, conv in Formatter().parse(text)
+                      if name is not None)
+    for key, entry in CATALOG.items():
+        assert fields(entry["zh"]) == fields(entry["en"]), key
+
+
+def test_legacy_language_setting_migrates_to_chinese(monkeypatch):
+    from analysis_video_gui.settings import app_settings
+    settings = app_settings()
+    before = settings.value(i18n.SETTINGS_KEY)
+    try:
+        settings.setValue(i18n.SETTINGS_KEY, "ko")
+        settings.sync()
+        monkeypatch.setattr(i18n, "_system_language", lambda: "ja")
+        assert i18n.init() == "zh"
+        assert app_settings().value(i18n.SETTINGS_KEY) == "zh"
+        assert i18n.tr("hub.language") == "语言"
+        i18n.set_language("en")
+        assert i18n.set_language("ko")
+        assert i18n.current() == "zh"
+    finally:
+        if before is None:
+            settings.remove(i18n.SETTINGS_KEY)
+        else:
+            settings.setValue(i18n.SETTINGS_KEY, before)
+        settings.sync()
+
+# 匹配 tr 的字面键；f-string 动态键需另行完整枚举。
 _TR_CALL = re.compile(r"""\btr\(\s*(['"])([A-Za-z0-9_.\-]+)\1""")
 
 
 def test_every_key_has_every_language():
     holes = {key: [c for c in i18n.CODES if not entry.get(c)]
              for key, entry in CATALOG.items()}
-    assert not {k: v for k, v in holes.items() if v}, "번역이 빠진 키가 있다"
+    assert not {k: v for k, v in holes.items() if v}, "有目录键缺少翻译"
 
 
 def test_source_files_only_use_keys_that_exist():
@@ -39,11 +62,11 @@ def test_source_files_only_use_keys_that_exist():
         for _quote, key in _TR_CALL.findall(path.read_text(encoding="utf-8")):
             if key not in CATALOG:
                 unknown.append(f"{path.relative_to(SRC)}: {key}")
-    assert not unknown, f"카탈로그에 없는 키를 쓰고 있다: {unknown}"
+    assert not unknown, f"使用了目录中不存在的键：{unknown}"
 
 
 def test_dynamic_key_families_are_complete():
-    """f-string으로 조립하는 키는 정규식이 못 잡는다 — 집합을 여기서 직접 센다."""
+    """显式枚举正则无法识别的动态键集合。"""
     for wid, key in REGISTRY:
         assert key in CATALOG, wid
     for kind, key, _default in MARK_KINDS:
@@ -54,8 +77,7 @@ def test_dynamic_key_families_are_complete():
         assert f"tool.{tool}" in CATALOG and f"tool.{tool}.hint" in CATALOG, tool
     for source in ("screen-start", "screen-end", "initial"):
         assert f"source.{source}" in CATALOG, source
-    # 파일 관리자 문구는 플랫폼마다 하나만 쓰인다 — 지금 이 기계에서 쓰지 않는 것도
-    # 다 있어야 하고, 실제로 고른 키가 그 집합 안에 있어야 한다.
+    # 所有平台的文件管理器文案都须存在，即使当前平台不使用。
     reveal_keys = ("hub.loc.reveal_macos", "hub.loc.reveal_windows",
                    "hub.loc.reveal_other")
     for key in reveal_keys:
@@ -64,7 +86,7 @@ def test_dynamic_key_families_are_complete():
 
 
 def test_unknown_source_falls_back_to_the_raw_value():
-    """sources는 파이프라인이 늘릴 수 있는 열린 집합 — 새 값이 와도 화면이 비면 안 된다."""
+    """新检测来源值属于开放集合，不能使显示为空。"""
     i18n.set_language("en")
     assert source_label("screen-end") == "screen end"
     assert source_label("brand-new-source") == "brand-new-source"
@@ -87,29 +109,25 @@ def test_mark_label_follows_language():
 
 
 def test_saved_choice_beats_the_system_language(analyzed, qapp, monkeypatch):
-    """저장된 선택 → 시스템 UI 언어 → 기본값(영어)의 우선순위.
-
-    시스템 언어는 개발기마다 다르므로 감지 함수를 갈아 끼워 순위만 못박는다.
-    실제 감지가 무엇을 주든 우리가 아는 코드이거나 None이어야 한다는 것은 따로 본다.
-    """
+    """验证已存选择、系统 UI 语言、英语默认的优先级；用模拟系统检测保证跨机器确定性。"""
     assert i18n._system_language() in (*i18n.CODES, None)
 
     video, out_dir = analyzed
     session = Session(video, out_dir)
-    before = session.settings.value(i18n.SETTINGS_KEY)   # 개발자 실제 설정은 되돌린다
+    before = session.settings.value(i18n.SETTINGS_KEY)   # 恢复原设置。
     try:
         monkeypatch.setattr(i18n, "_system_language", lambda: "ja")
         session.settings.remove(i18n.SETTINGS_KEY)
         session.settings.sync()
-        assert i18n.init() == "ja", "고른 적 없으면 시스템 UI 언어"
+        assert i18n.init() == "ja", "未选择时使用系统 UI 语言"
 
-        session.set_language("ko")
-        assert i18n.init() == "ko", "한 번 고르면 시스템보다 우선"
+        session.set_language("zh")
+        assert i18n.init() == "zh", "已保存选择优先于系统"
 
         session.settings.remove(i18n.SETTINGS_KEY)
         session.settings.sync()
         monkeypatch.setattr(i18n, "_system_language", lambda: None)
-        assert i18n.init() == i18n.DEFAULT == "en", "모르는 시스템 언어면 영어"
+        assert i18n.init() == i18n.DEFAULT == "en", "未知系统语言回退英语"
     finally:
         if before is None:
             session.settings.remove(i18n.SETTINGS_KEY)
@@ -120,17 +138,17 @@ def test_saved_choice_beats_the_system_language(analyzed, qapp, monkeypatch):
 
 
 def test_language_switch_reaches_every_open_window(analyzed, qapp, pump):
-    """언어 전환은 열린 창 전부에 닿아야 한다 — 창 제목과 내부 문자열 양쪽."""
+    """切换语言须更新全部已打开窗口的标题和内部文字。"""
     video, out_dir = analyzed
-    i18n.set_language("ko")     # ko → en → ja 한 바퀴
+    i18n.set_language("zh")     # 中文、英语、日语依次切换。
     session = Session(video, out_dir)
     try:
         hub = HubWindow(session)
         for wid in ALL_WINDOWS:
             session.open_window(wid)
         pump(0.8)
-        assert "허브" in hub.windowTitle()
-        assert session.windows["gallery"]._status.text().startswith("프레임")
+        assert "控制中心" in hub.windowTitle()
+        assert session.windows["gallery"]._status.text().startswith("帧")
 
         session.set_language("en")
         pump(0.5)
@@ -156,8 +174,7 @@ def test_language_switch_reaches_every_open_window(analyzed, qapp, pump):
 
 
 def test_every_window_declares_retranslate(analyzed, qapp, pump):
-    """베이스가 NotImplementedError를 던지므로, 선언을 빠뜨린 창은 전환 순간 터진다.
-    창을 하나 더 추가할 사람에게 이 테스트가 계약을 알려 주는 자리다."""
+    """每个窗口须显式实现 retranslate，遗漏则由基类抛错，固定新增窗口契约。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -166,14 +183,14 @@ def test_every_window_declares_retranslate(analyzed, qapp, pump):
         pump(0.6)
         for wid, w in session.windows.items():
             assert type(w).retranslate is not ChildWindow.retranslate, \
-                f"{wid} 창이 retranslate()를 선언하지 않았다"
-            w.retranslate()   # 실제로 불러 본다 — 선언만 있고 터지면 소용없다
+                f"窗口 {wid} 未声明 retranslate()"
+            w.retranslate()   # 实际调用，不能仅有声明而运行失败。
     finally:
         session.engine.shutdown()
 
 
 def test_language_switch_keeps_the_timeline_zoom(analyzed, qapp, pump):
-    """언어를 바꿨다고 확대해 둔 자리를 잃으면 검토가 끊긴다."""
+    """语言切换保留时间线已缩放范围。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -186,21 +203,21 @@ def test_language_switch_keeps_the_timeline_zoom(analyzed, qapp, pump):
         session.set_language("ja")
         pump(0.5)
         (nx0, nx1), _ = tl._pw.getViewBox().viewRange()
-        assert abs(nx0 - x0) < 0.05 and abs(nx1 - x1) < 0.05, "보던 구간이 유지돼야 한다"
+        assert abs(nx0 - x0) < 0.05 and abs(nx1 - x1) < 0.05, "应保留当前可见时间区间"
         assert "カット面積" in tl._legend_tail.text() or tl.session.store.series is None
     finally:
         session.engine.shutdown()
 
 
 def test_language_is_remembered_for_the_next_run(analyzed, qapp):
-    """저장이 빠지면 매번 다시 골라야 한다 — 저장과 재기동 읽기를 함께 못박는다."""
+    """验证语言保存与重启读取，避免每次重新选择。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
-    before = session.settings.value(i18n.SETTINGS_KEY)   # 개발자 실제 설정은 되돌린다
+    before = session.settings.value(i18n.SETTINGS_KEY)   # 恢复原设置。
     try:
         session.set_language("ja")
         assert session.settings.value(i18n.SETTINGS_KEY) == "ja"
-        i18n.set_language("ko")                          # 재시작 흉내
+        i18n.set_language("zh")                          # 模拟重启。
         assert i18n.init() == "ja"
     finally:
         if before is None:

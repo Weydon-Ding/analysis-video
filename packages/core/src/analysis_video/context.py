@@ -1,23 +1,8 @@
-"""context.md — 호출 AI 에이전트에게 건네는 전용 산출물.
+"""context.md：交给调用方 AI 的专用产物。
 
-metadata.json은 전체 기록(탈락 사유·내용량·검출 파라미터·전사 원문)을 담는
-그릇이고 GUI가 그걸 읽는다. 그대로 AI에게 주면 video3 기준 **10만 토큰**인데,
-그중 84%가 구조·중복·진단이다. AI에게 필요한 것은 셋뿐이다 — **이미지, 그 화면이
-떠 있던 시간, 그동안의 대사**. 이 파일은 그것만 담는다(실측 현행의 14%).
+metadata.json 保留完整诊断、判定和转录记录，供 GUI 使用；直接交给 AI 会浪费大量上下文。本文件只提供图片、画面持续时间与同期对白。实测 Markdown 为 14,129 token，手工压缩 YAML 为 14,854，标准 YAML 为 15,006，最小 JSON 为 16,443。Markdown 无需重复字段名，图片引用也便于人工核对。
 
-형식은 마크다운이다. 같은 내용 실측 비교: 마크다운 14,129 / YAML 손수압축 14,854 /
-YAML 표준덤프 15,006 / 최소 JSON 16,443 토큰. YAML이 JSON보다 작은 건 맞지만
-마크다운은 항목마다 반복되는 **키가 아예 없다**(위치가 구조를 나른다). 덤으로
-`![](경로)`가 이미지 참조로 해석되고 사람이 눈으로 검증할 수 있다.
-
-단위는 프레임이 아니라 **화면**이다. 그리고 자기 대사가 없는 화면은 그 화면을
-지나가던 문장의 섹션으로 흡수한다 — 한 문장이 여러 화면에 걸쳐 있을 때
-(실측 최대 5개) 문장은 한 화면에만 배정되므로 나머지가 '(무음)'으로 찍히는데,
-말하고 있는 중이므로 그건 거짓이다. 실측 오표기 video1 24건 중 21건, video2
-12건 중 11건, video3 4건 중 4건. 흡수하면 그 거짓이 사라지고, 한 문장이
-말해지는 동안 지나간 화면들이 그 문장 옆에 나란히 놓이며, 섹션 헤딩이 줄어
-토큰도 함께 준다(실측 video1 −21%).
-"""
+以画面而非单帧为单位。跨越多个画面的句子只分配一次；没有独立对白的画面并入该句所属段落，避免把正在讲话的区间误标为静音，同时减少标题和 token（video1 实测减少 21%）。"""
 from pathlib import Path
 
 from . import align, budget
@@ -26,34 +11,21 @@ from . import align, budget
 def render(metadata: dict, video_name: str) -> str:
     duration = metadata["source"]["duration"]
     frames = sorted(metadata["frames"], key=lambda f: f["time"])
-    # 전사도 필수다(아래 screens[]와 같은 이유). 없는 셈 치고 빈 목록으로 넘어가면
-    # 대사가 통째로 빠진 context.md가 **정상 종료로** 나가고, 그것을 읽는 에이전트는
-    # 말이 없는 강의였다고 믿는다.
+    # 转录也是必填项。不能以空列表代替缺失数据，否则会正常输出遗漏全部对白的 context.md。
     segments = metadata["transcript"]["segments"]
 
-    # screens[]와 frames[].screen은 필수다 — 빠져 있으면 KeyError로 멈춘다.
-    # 프레임의 interval로 화면을 되짚는 폴백을 두지 않는 이유: 시각·구간 같은
-    # 대체 키로 묶으면 묶기가 조용히 무력화된다(실측 사고). 지금은 무엇으로도
-    # 되짚을 필요가 없다 — attach_dialogue가 탈락 레코드까지 screen을 매기고
-    # build_metadata가 screens[]와 각 프레임의 screen을 항상 채운다.
-    # 그래도 빠진 metadata가 여기까지 왔다면 그건 사용자 입력이 아니라 코드의
-    # 버그다(옛 디렉터리는 load_metadata의 스키마 게이트가 exit 2로 거부한다).
+    # screens[] 和 frames[].screen 必须存在，缺失即报错。不得用时间区间等替代键推断，否则会悄悄破坏画面分组。attach_dialogue 会为所有记录（包括淘汰项）编号，build_metadata 始终填充这些字段；旧格式由 load_metadata 拒绝。
     periods = [tuple(p) for p in metadata["screens"]]
 
     images: dict[int, list[str]] = {}
     for f in frames:
         images.setdefault(f["screen"], []).append(f["image"])
-    # 대사 배정은 align과 **같은 함수**로 한다 — 이미지가 하나도 없는 화면에는
-    # 붙을 프레임이 없어 frames[].dialogue로는 닿지 못하기 때문이다.
-    # 빈 screens[]도 봐주지 않는다(IndexError): 프레임을 손에 들고 섹션을 하나도
-    # 만들지 못하는 렌더는 유실을 조용히 삼키는 것이다.
+    # 与 align 共用对白分配函数，确保没有图片的画面也保留对白。空 screens[] 同样应失败，不能静默吞掉画面。
     scoped = align.segments_in(segments, periods[0][0], periods[-1][1])
     said = align.assign_segments(scoped, periods)
     owner_of = {id(s): k for k, ss in said.items() for s in ss}
 
-    # 자기 대사가 없는 화면 → 그 화면을 지나가던 문장의 주인 화면으로 흡수.
-    # 한 문장이 여러 화면에 걸치면 문장은 한 화면에만 배정되므로 나머지가
-    # '(무음)'으로 찍히는데, 말하고 있는 중이라 그건 거짓이다.
+    # 无独立对白的画面并入跨越它的句子所属画面，避免将跨画面讲话误标为静音。
     host_of: dict[int, int] = {}
     for s in scoped:
         hit = [k for k, (a, b) in enumerate(periods) if s["end"] > a and s["start"] < b]
@@ -64,40 +36,37 @@ def render(metadata: dict, video_name: str) -> str:
             if k != owner and k not in said:
                 host_of[k] = owner
 
-    # 읽기 예산. 장수만 적고 비용을 안 적으면 "필요한 것만 열어라"는 안내가
-    # 근거를 주지 못한다 — 실측상 1시간 강의는 원본 해상도로 전부 열면 컨텍스트
-    # 한도를 넘는다. 규칙 이름을 값과 함께 적는 이유는 budget.TOKEN_RULE 참조.
+    # 读取预算必须同时列出图片数量和成本；一小时视频的原图可能超过上下文上限。成本规则名称见 budget.TOKEN_RULE。
     budget_info = metadata["images"]
     lines = [f"# {video_name}", ""]
     n_img = sum(len(v) for v in images.values())
-    lines.append(f"화면 {len(periods)}개 · 이미지 {n_img}장 · {duration:.0f}초")
+    lines.append(f"画面 {len(periods)} 个 · 图片 {n_img} 张 · {duration:.0f} 秒")
     lines += ["",
-              f"이미지는 긴 변 {budget_info['long_edge']}px 읽기용 사본이다 — "
-              f"{budget_info['count']}장을 전부 열면 약 {budget_info['tokens']:,}토큰"
-              f"({budget_info['rule']}). 예산이 모자라면 전부 열지 말고 골라 열면 된다:"
-              " 각 항목의 구간이 그 화면이 떠 있던 시간이라, 오래 떠 있던 화면일수록"
-              " 담긴 것이 많다. 원본 해상도가 필요하면 같은 파일명이 `frames/`에 있다.",
+              f"图片是长边 {budget_info['long_edge']}px 的阅读副本 — "
+              f"打开全部 {budget_info['count']} 张约需 {budget_info['tokens']:,} token"
+              f"（{budget_info['rule']}）。预算不足时可选择性打开："
+              "每个条目的时间段表示画面停留时长，停留较久的画面通常"
+              "承载更多信息。如需原始分辨率，`frames/` 中有同名文件。",
               "",
-              "각 항목은 한 화면(또는 한 문장이 말해지는 동안 지나간 화면들)이다"
-              " — 구간, 그때 촬영된 이미지(등장 직후→사라지기 직전 순), 그동안의 대사.", ""]
+              "每个条目对应一个画面（或一句话讲述期间经过的多个画面）"
+              " — 包含时间段、图片（按出现后→消失前排序）及期间的对白。", ""]
 
     for k, (a, b) in enumerate(periods):
         if k in host_of:
-            continue  # 다른 섹션에 흡수됨
+            continue  # 已并入其他段落。
         members = [k] + sorted(j for j, h in host_of.items() if h == k)
         start = min(periods[j][0] for j in members)
         end = max(periods[j][1] for j in members)
         pics = [p for j in sorted(members) for p in images.get(j, [])]
         text = " ".join(seg["text"].strip() for seg in said.get(k, [])).strip()
         if not pics and not text:
-            continue  # 이미지도 대사도 없는 화면은 실을 것이 없다
+            continue  # 既无图片也无对白的画面没有可输出内容。
         lines.append(f"## {round(start, 2)}-{round(end, 2)}s")
-        # 가리키는 것은 읽기용 사본이다. 두 경로를 metadata에 나란히 적지 않고
-        # 규칙(같은 파일명, 다른 디렉터리)으로 만든다 — budget.read_path 참조.
+        # 引用读取用副本；路径按同名文件、不同目录的规则生成，见 budget.read_path。
         lines += [f"![]({budget.read_path(p, budget_info['read_dir'])})" for p in pics]
         if not pics:
-            lines.append("(그림 없음 — 화면이 비어 있어 추출하지 못했다)")
-        lines.append(text or "(무음)")
+            lines.append("（无图片 — 画面为空，未能提取）")
+        lines.append(text or "（静音）")
         lines.append("")
     return "\n".join(lines)
 
@@ -109,22 +78,20 @@ def write(out_dir: Path, metadata: dict, video_name: str) -> Path:
 
 
 def render_index(video_name: str, duration: float, entries: list[dict]) -> str:
-    """최상위 인덱스 — 이 영상에 어떤 분석들이 있는가.
+    """顶层索引：列出此视频的所有分析。
 
-    겹치는 구간을 서로 다른 분석 단위로 낼 수 있으므로, 같은 시각에 대해 단위마다
-    다른 답이 나올 수 있다는 것을 명시한다. 안 그러면 AI가 모순으로 오해한다."""
+不同分析单位可覆盖重叠区间，需明确说明，避免 AI 将各自的结果误判为矛盾。"""
     lines = [f"# {video_name}", "",
-             f"길이 {duration:.0f}초. 이 영상에는 분석 결과가 {len(entries)}개 있다.", ""]
+             f"时长 {duration:.0f} 秒。此视频共有 {len(entries)} 个分析结果。", ""]
     if len(entries) > 1:
-        lines += ["분석 단위는 서로 **독립**이다. 구간이 겹치면 같은 시각에 대해 단위마다"
-                  " 다른 화면 구분·다른 이미지가 나올 수 있다 — 모순이 아니라 서로 다른"
-                  " 분석이다. 하나를 골라 그 안에서 일관되게 읽으면 된다.", ""]
-    lines += ["| 분석 | 구간 | 화면 | 이미지 | 읽을 파일 |", "|---|---|---|---|---|"]
+        lines += ["分析单元相互**独立**。时间段重叠时，同一时刻在不同单元中可能"
+                  "对应不同的画面划分或图片 — 这不表示矛盾，而是不同的"
+                  "分析。请选择一个单元并在其内部一致地阅读。", ""]
+    lines += ["| 分析 | 时间段 | 画面 | 图片 | 阅读文件 |", "|---|---|---|---|---|"]
     for e in entries:
         rng = e["range"]
-        span = "영상 전체" if rng is None else f"{rng[0]:.1f}-{rng[1]:.1f}초"
-        # 숫자를 '?'로 눅이지 않는다 — 목록의 세는 값은 runs.merge_index가 단위마다
-        # 남긴 것이고, 그것이 비었다면 인덱스가 아니라 단위 기록이 깨진 것이다.
+        span = "完整视频" if rng is None else f"{rng[0]:.1f}-{rng[1]:.1f} 秒"
+        # 不要用问号掩盖缺失计数：这些值由 runs.merge_index 写入，缺失表示分析记录损坏。
         lines.append(f"| {e['name']} | {span} | {e['n_screens']} | "
                      f"{e['n_frames']} | `runs/{e['name']}/context.md` |")
     lines.append("")

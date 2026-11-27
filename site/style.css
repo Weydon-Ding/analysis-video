@@ -1,12 +1,4 @@
-/* 랜딩 페이지 표기 — 터미널 톤.
- *
- * 웹폰트를 한 벌도 싣지 않는다. 랜딩의 유일한 목적은 "읽고 GitHub/PyPI 로 넘어가는 것"이고,
- * 그 앞을 글꼴 다운로드가 막으면 LCP(Largest Contentful Paint, 가장 큰 요소가 그려지기까지의
- * 시간 — Google 이 순위에 쓰는 지표)가 그만큼 밀린다. 시스템 스택만 쓰면 그 요청이 0이다.
- *
- * :root 의 색은 OG 카드(site/make_og_card.py)가 이 파일에서 직접 읽어 간다.
- * 여기서 색을 바꾸면 공유 카드도 따라 바뀐다 — 두 군데 적지 않기 위한 배선이다.
- */
+/* 终端风格落地页，使用系统字体避免网络字体阻塞首屏。分享图直接读取此处 :root 颜色，保持唯一来源。 */
 
 :root {
   --bg: #0a0d12;
@@ -18,13 +10,12 @@
   --warm: #f0a05a;
   --line: #232a35;
 
-  /* 한글 글꼴을 generic monospace 앞에 둔다. 없으면 한글만 브라우저 기본 대체 글꼴로
-     빠져 같은 줄 안에서 계열이 갈린다. */
+  /* 中文字体放在通用等宽字体之前，避免同一行字体混杂。 */
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
-          "Liberation Mono", "Apple SD Gothic Neo", "Malgun Gothic",
+          "Liberation Mono", "PingFang SC", "Microsoft YaHei",
           "Noto Sans KR", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-          "Helvetica Neue", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+          "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
 
   --measure: 68rem;
 }
@@ -63,24 +54,21 @@ a:hover { color: #fff; }
 
 h1, h2, h3 { font-family: var(--mono); line-height: 1.25; letter-spacing: -0.01em; }
 
-/* 모노스페이스의 공백 글자는 라틴 문자 기준(≈0.6em)이라, 글자폭이 그보다 훨씬 넓은
-   한글과 섞이면 낱말 사이가 눈에 띄게 벌어진다. 한글 문서의 제목에서만 되돌린다 —
-   본문은 sans 스택이라 해당 없음. */
-html[lang="ko"] h1,
-html[lang="ko"] h2,
-html[lang="ko"] h3,
-html[lang="ko"] .tagline,
-html[lang="ko"] summary { word-spacing: -0.22em; }
+/* 中文标题调整等宽字体的词间距，正文使用 sans 不受影响。 */
+html[lang="zh"] h1,
+html[lang="zh"] h2,
+html[lang="zh"] h3,
+html[lang="zh"] .tagline,
+html[lang="zh"] summary { word-spacing: -0.22em; }
 
-/* 같은 이유 + text-transform: uppercase 가 한글에는 아무 일도 하지 않으므로,
-   자간만 남아 늘어져 보인다. */
-html[lang="ko"] .kicker { letter-spacing: 0.02em; word-spacing: -0.2em; }
+/* 中文无大写转换，减少多余字距。 */
+html[lang="zh"] .kicker { letter-spacing: 0.02em; word-spacing: -0.2em; }
 h2 { font-size: 1.5rem; margin: 0 0 0.4rem; }
 h3 { font-size: 1.05rem; margin: 2rem 0 0.5rem; color: #fff; }
 p { margin: 0 0 1rem; }
 strong { color: #fff; font-weight: 600; }
 
-/* ── 상단 바 ───────────────────────────────────────────────────────── */
+/* 顶部导航。 */
 
 .topbar {
   position: sticky;
@@ -135,7 +123,7 @@ strong { color: #fff; font-weight: 600; }
 
 .lang:hover { border-color: var(--accent); }
 
-/* ── 히어로 ────────────────────────────────────────────────────────── */
+/* 首屏。 */
 
 .hero { padding: 4.5rem 0 3rem; }
 
@@ -161,7 +149,7 @@ strong { color: #fff; font-weight: 600; }
 
 .lede { font-size: 1.08rem; max-width: 44rem; color: var(--fg); }
 
-/* ── 명령줄 블록 ───────────────────────────────────────────────────── */
+/* 命令块。 */
 
 .cmd {
   display: flex;
@@ -201,7 +189,7 @@ strong { color: #fff; font-weight: 600; }
 .copy:hover { color: #fff; border-color: var(--accent); }
 .copy[data-copied="1"] { color: var(--accent); border-color: var(--accent); }
 
-/* ── 호출 버튼 ─────────────────────────────────────────────────────── */
+/* 操作按钮。 */
 
 .cta { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.75rem 0 1.25rem; }
 
@@ -242,7 +230,7 @@ strong { color: #fff; font-weight: 600; }
 
 .facts li::before { content: "✓ "; color: var(--accent); }
 
-/* ── 섹션 ──────────────────────────────────────────────────────────── */
+/* 章节。 */
 
 section { padding: 3rem 0; border-top: 1px solid var(--line); }
 section.hero { border-top: 0; }
@@ -258,7 +246,7 @@ section.hero { border-top: 0; }
 
 .sub { color: var(--muted); max-width: 46rem; margin-bottom: 1.75rem; }
 
-/* ── 코드 / 그림 ───────────────────────────────────────────────────── */
+/* 代码与图片。 */
 
 pre {
   background: var(--bg-code);
@@ -290,12 +278,11 @@ figure img {
   height: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
-  /* 스크린샷은 밝은 배경이라 흰 판 위에 놓는다. 이미지가 늦게 오거나 실패해도
-     자리가 검게 비지 않는다. */
+  /* 浅色截图放白底，加载慢或失败时也保留适当底色。 */
   background: #fff;
 }
 
-/* 다이어그램(SVG)은 스스로 어두운 판을 그린다 — 흰 배경을 깔면 테두리가 두 겹이 된다. */
+/* SVG 自带深色面板，不再叠加白底边框。 */
 figure img[src$=".svg"] { background: transparent; }
 
 figcaption {
@@ -305,7 +292,7 @@ figcaption {
   line-height: 1.6;
 }
 
-/* ── 표 ────────────────────────────────────────────────────────────── */
+/* 表格。 */
 
 .scroll-x { overflow-x: auto; margin: 0 0 1rem; }
 
@@ -327,7 +314,7 @@ th { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); font-wei
 tbody tr:last-child td { border-bottom: 0; }
 tr.highlight td { background: var(--bg-soft); color: #fff; }
 
-/* ── 장단점 2열 ────────────────────────────────────────────────────── */
+/* 优缺点双列。 */
 
 .cols { display: grid; gap: 1.25rem; grid-template-columns: 1fr; }
 
@@ -377,7 +364,7 @@ details[open] summary::before { content: "−"; }
 details > *:not(summary) { margin-top: 0.75rem; padding-left: 1.2rem; }
 details p:last-child { margin-bottom: 0; }
 
-/* ── 푸터 ──────────────────────────────────────────────────────────── */
+/* 页脚。 */
 
 footer {
   border-top: 1px solid var(--line);
@@ -389,7 +376,7 @@ footer {
 footer .links { display: flex; flex-wrap: wrap; gap: 1.1rem; margin-bottom: 1rem; }
 footer .links a { font-family: var(--mono); font-size: 0.88rem; }
 
-/* 화면에는 안 보이지만 스크린 리더와 크롤러에는 남는 제목용. */
+/* 视觉隐藏但保留给屏幕阅读器与爬虫的标题。 */
 .visually-hidden {
   position: absolute;
   width: 1px; height: 1px;

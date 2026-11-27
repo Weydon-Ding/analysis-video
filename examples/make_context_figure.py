@@ -1,23 +1,8 @@
-"""산출물 예시 그림 — context.md 한 조각과 그것이 가리키는 프레임을 나란히 놓는다.
+"""生成产物示意图：并排展示 context.md 的一个条目及其引用的帧。
 
-**왜 필요한가.** 이 도구의 산출물은 마크다운 파일 하나(context.md)인데, 글로만
-설명하면 "그래서 무엇이 나오나"가 끝까지 손에 잡히지 않는다. 마크다운 원문과 그
-원문의 `![](...)` 가 실제로 가리키는 이미지를 한 화면에 두면 그 한 장으로 끝난다.
+文字、路径和时间均从真实分析结果读取，避免手写示例与工具输出脱节。优先选取附有两张图片的画面，以展示首次出现与最终完成状态。Pillow 内置字体不能绘制中文说明，因此只摘录包含时间、路径和英文演示对白的画面条目。
 
-**입력은 실제 분석 결과다.** 그림에 적히는 문장·경로·시각은 전부 analyze 가 만든
-context.md 에서 그대로 읽어 온다 — 손으로 옮겨 적으면 도구가 바뀌었을 때 그림만
-옛말을 하게 된다. 보여 줄 항목은 **이미지가 두 장 붙은 화면**을 고른다: 한 화면에서
-첫 등장과 완성 상태를 함께 남기는 것이 이 도구의 핵심이고, 그림의 주제도 그것이다.
-
-**한계 하나.** context.md 의 머리말(읽는 법 안내)은 한국어인데 Pillow 내장 글꼴에는
-한글 글리프가 없어 그릴 수 없다(demo_style 참조). 그래서 이 그림은 **한 화면 항목만**
-발췌한다 — 그 부분은 시각·경로·대사뿐이라 원문 그대로 실린다.
-
-사용:
-    uv run python examples/make_demo_video.py
-    uv run analysis-video analyze docs/media/demo-pipeline.mp4
-    uv run python examples/make_context_figure.py
-"""
+用法：先运行 examples/make_demo_video.py，分析 docs/media/demo-pipeline.mp4，再运行本脚本。"""
 import argparse
 from pathlib import Path
 
@@ -26,16 +11,16 @@ from PIL import Image, ImageDraw
 from demo_style import (ACCENT, BG, INK, MUTED, PANEL, RULE, WARM, text,
                         text_width)
 
-W = 1440                        # 높이는 내용에 맞춰 계산한다 (build 참조)
-PANEL_L, PANEL_R = 48, 680      # 왼쪽(마크다운 원문) 패널
-SHOT_X, SHOT_W = 800, 600       # 오른쪽(이미지) 칸
-TOP = 228                       # 두 칸이 함께 시작하는 높이
-CAP_H = 48                      # 이미지 아래 설명 한 줄이 차지하는 높이
+W = 1440                        # 高度随内容计算，见 build。
+PANEL_L, PANEL_R = 48, 680      # 左侧 Markdown 原文面板
+SHOT_X, SHOT_W = 800, 600       # 右侧图片区域
+TOP = 228                       # 左右两栏共同的起始高度
+CAP_H = 48                      # 图片下方单行说明的高度
 SHOT_GAP = 26
 
 
 def sections(md: str) -> list[list[str]]:
-    """context.md 를 '## ' 항목 단위로 자른다. 머리말은 버린다."""
+    """按 `## ` 标题拆分 context.md 的条目，并丢弃文档头部。"""
     out: list[list[str]] = []
     for line in md.splitlines():
         if line.startswith("## "):
@@ -46,11 +31,7 @@ def sections(md: str) -> list[list[str]]:
 
 
 def pick(secs: list[list[str]]) -> list[str]:
-    """이미지가 둘 이상 붙은 첫 항목. 없으면 첫 항목.
-
-    없을 수도 있다는 것을 예외로 만들지 않는 이유: 이 스크립트는 분석 결과를 그리는
-    도구이지 결과를 검사하는 도구가 아니다. 두 장짜리 화면이 없으면 그 사실이
-    그림에 그대로 드러나는 편이 낫다(만든 사람이 바로 알아본다)."""
+    """返回首个至少包含两张图片的条目；若没有则返回首个条目。本脚本负责展示结果而非验证结果，没有双图画面时应如实呈现。"""
     for sec in secs:
         if sum(ln.startswith("![](") for ln in sec) >= 2:
             return sec
@@ -71,10 +52,7 @@ def wrap(s: str, size: int, width: float) -> list[str]:
 
 def arrow(draw: ImageDraw.ImageDraw, x0: float, y0: float, gutter: float,
           x1: float, y1: float) -> None:
-    """원문의 한 줄에서 그 줄이 가리키는 이미지까지. 사선이 아니라 꺾어서 간다 —
-    사선은 두 칸의 글줄을 가로질러 읽기를 방해한다. 세로로 내려가는 자리(gutter)를
-    화살표마다 다르게 받는 이유는 겹침 방지다: 아래 이미지로 가는 화살표가 위
-    화살표의 세로줄을 타고 넘으면 어느 줄이 어느 그림으로 가는지 알 수 없다."""
+    """从原文行连接到对应图片，使用折线而非斜线，避免穿过文字。各箭头使用不同的纵向通道，防止连接线重叠后无法判断对应关系。"""
     draw.line([(x0, y0), (gutter, y0), (gutter, y1), (x1 - 12, y1)], fill=ACCENT,
               width=3)
     draw.polygon([(x1, y1), (x1 - 14, y1 - 8), (x1 - 14, y1 + 8)], fill=ACCENT)
@@ -87,8 +65,7 @@ def build(run_dir: Path) -> Image.Image:
     img_lines = [ln for ln in section if ln.startswith("![](")]
     said = " ".join(ln for ln in section[1:] if not ln.startswith("![]("))
 
-    # 캔버스 높이는 두 칸 중 긴 쪽에 맞춘다. 상수로 박아 두면 대사 길이나 이미지
-    # 장수가 조금만 달라져도 아래 캡션과 그림이 겹친 채로 저장된다(실제로 겪었다).
+    # 画布高度取左右两栏中较长者，避免对白长度或图片数量变化时，底部说明与图片重叠。
     shots = []
     for line in img_lines:
         shot = Image.open(run_dir / line[len("![]("):-1])
@@ -108,7 +85,7 @@ def build(run_dir: Path) -> Image.Image:
          "one section per screen: how long it was up, its images, and what was said",
          26, MUTED)
 
-    # ── 오른쪽: 실제 이미지 (먼저 배치해 화살표의 도착점을 확정한다) ──────────
+    # 右侧：先放置真实图片，确定箭头终点。
     text(draw, (SHOT_X, 196), "the frames those two lines point to", 22, MUTED)
     labels = ["the screen when it appeared", "the same screen, finished"]
     centers: list[float] = []
@@ -124,14 +101,14 @@ def build(run_dir: Path) -> Image.Image:
              labels[i] if i < len(labels) else img_lines[i], 24, INK)
         y += shot.height + CAP_H + SHOT_GAP
 
-    # ── 왼쪽: 마크다운 원문 그대로 ────────────────────────────────────────────
+    # 左侧：原样展示 Markdown 原文。
     text(draw, (PANEL_L, 196), "runs/full/context.md   (one section, verbatim)",
          22, MUTED)
     draw.rectangle((PANEL_L, TOP, PANEL_R, panel_bottom), fill=PANEL)
     draw.rectangle((PANEL_L, TOP, PANEL_L + 6, panel_bottom), fill=ACCENT)
 
     y = TOP + 22
-    text(draw, (PANEL_L + 32, y), "...", 22, MUTED)   # 발췌임을 드러낸다
+    text(draw, (PANEL_L + 32, y), "...", 22, MUTED)   # 注明这是摘录。
     y += 34
     text(draw, (PANEL_L + 32, y), heading, 28, ACCENT)
     y += 54
@@ -146,7 +123,7 @@ def build(run_dir: Path) -> Image.Image:
         y += 34
     text(draw, (PANEL_L + 32, y), "...", 22, MUTED)
 
-    # 화살표는 아래로 갈수록 왼쪽 통로를 쓴다 — 위 화살표의 세로줄과 겹치지 않는다.
+    # 越靠下的箭头使用越靠左的通道，避免与上方箭头的竖线重叠。
     for i, ((ax, ay), by) in enumerate(zip(anchors, centers)):
         arrow(draw, ax, ay, SHOT_X - 44 - i * 50, SHOT_X - 4, by)
 
@@ -167,17 +144,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run", type=Path,
                     default=root / "docs/media/demo-pipeline.mp4.analysis/runs/full",
-                    help="분석 단위 디렉터리 (context.md 와 read/ 가 있는 곳)")
+                    help="分析单元目录（包含 context.md 和 read/）")
     ap.add_argument("--out", type=Path, default=root / "docs/media/context-example.png")
     args = ap.parse_args()
 
     if not (args.run / "context.md").is_file():
-        raise SystemExit(f"context.md 가 없습니다: {args.run}\n"
-                         "먼저 `analysis-video analyze docs/media/demo-pipeline.mp4` 를 "
-                         "돌려 주세요.")
+        raise SystemExit(f"context.md 不存在：{args.run}\n"
+                         "请先运行 `analysis-video analyze docs/media/demo-pipeline.mp4`"
+                         "。")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    # optimize=True 는 압축을 한 번 더 시도한다. 이 그림은 저장소에 영구히 남으므로
-    # 몇십 KB 라도 줄여 두는 편이 맞다.
+    # optimize=True 会额外尝试压缩；图片长期保留在仓库中，值得减少体积。
     build(args.run).save(args.out, optimize=True)
     print(f"{args.out} ({args.out.stat().st_size / 1024:.0f} KB)")
     return 0

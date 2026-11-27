@@ -1,12 +1,4 @@
-"""출처 줄 회귀 — 허브가 "이 분석이 어디서 왔나"를 보여주고 그 자리로 데려간다.
-
-오프스크린에서 못박을 수 있는 것만 본다: 어느 문자열이 어느 줄에 오르는가, 버튼이
-켜지는가, 눌렀을 때 어떤 명령이 어떤 인자로 나가는가, 클립보드에 무엇이 남는가.
-
-reveal은 **실행하지 않는다** — 테스트가 Finder 창을 열어 버리는 것은 부작용이고,
-여기서 확인할 것은 인자 조립(셸을 안 거치는가, 경로가 한 인자인가)이다. 실제로
-파일이 선택된 채 창이 뜨는지는 사람이 눈으로 볼 몫.
-"""
+"""离屏测试来源行文字、按钮、参数和剪贴板。不真正启动文件管理器，只验证无 shell 且路径作为完整参数；实际窗口定位需交互核查。"""
 import json
 import sys
 import types
@@ -28,11 +20,7 @@ URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 
 def _write_state(out_dir: Path, video: Path, subtitle: Path | None) -> None:
-    """코어가 남기는 state.json — 출처 줄이 읽는 유일한 원천.
-
-    영상이 없는 경로여도 쓴다: "분석 뒤에 원본을 옮겼다"가 실제로 흔한 상태이고,
-    그때 화면이 어떻게 되는지가 이 파일의 검증 대상 중 하나다.
-    """
+    """构造核心格式 state，包括源文件已移动但路径仍保存的场景。"""
     source = {"path": str(video),
               "size": video.stat().st_size if video.exists() else 0}
     if subtitle is not None:
@@ -44,14 +32,7 @@ def _write_state(out_dir: Path, video: Path, subtitle: Path | None) -> None:
 
 
 def _resolver(monkeypatch, result) -> list[Path]:
-    """코어 출처 해석기 대역 — 계약만 흉내 내고, 받은 경로를 적어 돌려준다.
-
-    계약: `analysis_video.origin.resolve(Path) -> dict | None`, URL은 "url" 키.
-    info.json·컨테이너 메타데이터를 실제로 읽어내는지는 코어 테스트의 몫이고,
-    여기서 볼 것은 그 반환이 화면에 어떻게 오르는가다.
-    `sys.modules`에 꽂는 이유: `from analysis_video.origin import resolve`가 캐시를
-    먼저 보므로, 코어 구현의 유무·내용과 무관하게 이 계약만 검증된다.
-    """
+    """模拟 origin.resolve 契约并记录输入路径，只测试 GUI 展示；实际来源读取由核心测试覆盖。通过 sys.modules 注入以隔离核心版本。"""
     asked: list[Path] = []
     module = types.ModuleType("analysis_video.origin")
 
@@ -65,18 +46,13 @@ def _resolver(monkeypatch, result) -> list[Path]:
 
 
 def _shown(row) -> bool:
-    """줄이 화면에 올라 있는가. isVisible()은 부모 창을 띄우지 않으면 늘 False다."""
+    """判断行是否被展示；不能仅用依赖父窗口显示状态的 isVisible。"""
     return not row._value.isHidden()
 
 
 @pytest.fixture
 def hub_of(video_av, tmp_path, qapp, pump):
-    """(원본 경로, 자막) → 띄운 허브.
-
-    URL 해석은 허브 생성 시 한 번뿐이므로 해석기 대역을 먼저 꽂아야 한다.
-    창을 실제로 띄우는 이유: 레이아웃이 돌아야 레이블에 폭이 생기고, 그 폭이
-    있어야 축약과 클릭 좌표가 의미를 갖는다.
-    """
+    """先安装来源模拟，再创建并显示控制中心，使布局尺寸和点击坐标有效。"""
     sessions = []
 
     def build(source: Path | None = None, subtitle: Path | None = None) -> HubWindow:
@@ -104,14 +80,14 @@ def test_without_a_url_the_origin_row_is_the_local_file(monkeypatch, hub_of, vid
     assert row._button.text() == tr(origin.REVEAL_LABEL_KEY)
     assert str(video_av) in row._value.toolTip()
     assert tr("hub.loc.copy_hint") in row._value.toolTip()
-    # 왜 URL이 아니라 경로인지를 그 자리에서 답해 준다
+    # 当场说明为何显示路径而非 URL。
     assert tr("hub.loc.no_url") in row._value.toolTip()
-    assert not _shown(hub._rows[ROW_VIDEO]), "같은 파일을 두 줄로 보여줄 이유가 없다"
+    assert not _shown(hub._rows[ROW_VIDEO]), "无需重复两行显示同一文件"
 
 
 def test_a_resolved_url_takes_the_origin_row_and_the_file_gets_its_own(
         monkeypatch, hub_of, video_av):
-    """웹에서 받아온 영상이라도 로컬 파일에 닿는 길이 허브에 남아야 한다."""
+    """网页来源也须保留本地文件入口。"""
     _resolver(monkeypatch, {"url": URL})
     hub = hub_of()
 
@@ -134,7 +110,7 @@ def test_the_url_button_opens_a_browser(monkeypatch, hub_of):
 
 
 def test_the_file_button_reveals_instead_of_opening(monkeypatch, hub_of, video_av):
-    """openUrl(file://…)로 새면 영상이 **열려** 플레이어가 뜬다 — 요구는 그게 아니다."""
+    """不能通过 file URL 启动播放器，需求是定位文件。"""
     _resolver(monkeypatch, None)
     hub = hub_of()
     calls, opened = [], []
@@ -146,16 +122,16 @@ def test_the_file_button_reveals_instead_of_opening(monkeypatch, hub_of, video_a
     hub._rows[ROW_ORIGIN]._button.click()
 
     assert calls == [(["open", "-R", str(video_av)], {"check": False})]
-    assert not opened, "파일을 여는 경로로 새면 플레이어가 뜬다"
+    assert not opened, "不能误用打开文件路径启动播放器"
 
 
 @pytest.mark.parametrize("platform,argv", [
     ("darwin", ["open", "-R", "{p}"]),
-    # 쉼표 뒤에 공백을 두거나 인자를 쪼개면 explorer가 경로를 인식하지 못한다
+    # Explorer 的逗号后不能加空格或拆分参数。
     ("win32", ["explorer", "/select,{p}"]),
 ])
 def test_reveal_hands_the_path_over_as_one_argument(monkeypatch, tmp_path, platform, argv):
-    """경로에 공백·따옴표가 있어도 셸 문법으로 해석되면 안 된다 — 리스트로 넘긴다."""
+    """路径含空格和引号仍以参数列表传递，不解释为 shell 语法。"""
     path = tmp_path / "a b'c $d" / "lec ture.mkv"
     path.parent.mkdir()
     path.write_bytes(b"x")
@@ -172,7 +148,7 @@ def test_reveal_hands_the_path_over_as_one_argument(monkeypatch, tmp_path, platf
 
 
 def test_linux_has_no_reveal_so_it_opens_the_parent_folder(monkeypatch, tmp_path):
-    """파일을 선택해 폴더를 여는 표준이 없다 — 부모 폴더까지가 최선이다."""
+    """Linux 无统一选中文件接口，打开父目录。"""
     path = tmp_path / "lecture.mkv"
     path.write_bytes(b"x")
     calls, opened = [], []
@@ -184,8 +160,8 @@ def test_linux_has_no_reveal_so_it_opens_the_parent_folder(monkeypatch, tmp_path
 
     origin.reveal(path)
 
-    assert opened == [str(tmp_path)]
-    assert not calls, "리눅스에는 부를 reveal 명령이 없다"
+    assert [Path(value) for value in opened] == [tmp_path]
+    assert not calls, "Linux 无统一 reveal 命令"
 
 
 def test_clicking_the_path_copies_it_and_the_status_line_says_so(
@@ -198,19 +174,14 @@ def test_clicking_the_path_copies_it_and_the_status_line_says_so(
     QTest.mouseClick(hub._rows[ROW_ORIGIN]._value, Qt.MouseButton.LeftButton)
 
     assert QGuiApplication.clipboard().text() == str(video_av)
-    assert hub._status.text() == copied, "복사됐다는 피드백이 없으면 눌렀는지 알 수 없다"
-    # 요약을 영구히 덮으면 안 된다 — 잠깐 빌렸다 되돌린다
+    assert hub._status.text() == copied, "复制后应反馈，否则无法知道是否生效"
+    # 复制反馈结束后恢复摘要，不能永久覆盖。
     pump(2.4)
     assert hub._status.text() != copied
 
 
 def test_a_core_without_the_resolver_says_so_rather_than_pretending(monkeypatch, hub_of):
-    """'URL이 없다'와 '해석기를 못 불렀다'는 다른 사실이다.
-
-    같은 화면을 내면 사용자는 내려받은 파일 쪽을 의심하며 엉뚱한 데를 파게 된다.
-    (`sys.modules`에 None을 넣으면 그 이름의 import가 ImportError로 끊긴다 —
-    해석기 없는 옛 코어와 조합된 상태와 같다.)
-    """
+    """区分没有 URL 与解析器不可用；模拟 ImportError 验证不同提示。"""
     monkeypatch.setitem(sys.modules, "analysis_video.origin", None)
     hub = hub_of()
 
@@ -218,34 +189,34 @@ def test_a_core_without_the_resolver_says_so_rather_than_pretending(monkeypatch,
     assert row._value.full_text() == tr("hub.loc.no_resolver")
     assert not row._button.isEnabled()
     assert row._button.toolTip() == tr("hub.loc.no_resolver")
-    assert _shown(hub._rows[ROW_VIDEO]), "그래도 영상 파일에는 닿아야 한다"
+    assert _shown(hub._rows[ROW_VIDEO]), "仍须保留视频文件入口"
 
     QGuiApplication.clipboard().setText("keep")
     QTest.mouseClick(row._value, Qt.MouseButton.LeftButton)
     assert QGuiApplication.clipboard().text() == "keep", \
-        "붙여 넣을 곳이 없는 설명 문장이라 복사도 걸지 않는다"
+        "说明文字不是路径，不应提供复制动作"
 
 
 def test_a_file_that_is_gone_disables_the_button_and_says_why(
         monkeypatch, hub_of, tmp_path):
-    """분석 뒤 원본을 옮기면 경로는 남고 파일은 없다 — 갈 곳이 없으니 잠근다."""
+    """源文件移动后保留路径，但禁用无效定位按钮。"""
     asked = _resolver(monkeypatch, {"url": URL})
     gone = tmp_path / "moved-away" / "lecture.mkv"
     hub = hub_of(source=gone)
 
     row = hub._rows[ROW_ORIGIN]
-    assert row._value.full_text() == str(gone), "어디에 있었는지가 되찾을 단서다"
+    assert row._value.full_text() == str(gone), "保留原路径帮助找回文件"
     assert not row._button.isEnabled()
     assert row._button.toolTip() == tr("hub.loc.gone")
-    # URL은 파일 옆에서 읽는다 — 없는 파일을 해석기에 넘기면 그쪽 예외로 허브가 안 뜬다
-    assert asked == [], "읽을 것이 없는 파일을 해석기에 물어보지 않는다"
+    # 无源文件时不请求旁挂来源解析。
+    assert asked == [], "不存在的文件不应调用来源解析"
 
 
 def test_the_subtitle_row_shows_which_file_was_transcribed(monkeypatch, hub_of, tmp_path):
-    """어느 자막으로 전사했는지는 결과를 읽는 데 필요한 사실이다."""
+    """显示实际使用的字幕，帮助解释结果。"""
     _resolver(monkeypatch, None)
     srt = tmp_path / "lecture.ko.srt"
-    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\n안녕\n", encoding="utf-8")
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\n\uc548\ub155\n", encoding="utf-8")
     hub = hub_of(subtitle=srt)
 
     row = hub._rows[ROW_SUBTITLE]
@@ -265,7 +236,7 @@ def test_without_a_subtitle_there_is_no_empty_row(monkeypatch, hub_of):
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "javascript:alert(1)",
                                  "ftp://host/x.mkv", ""])
 def test_only_web_urls_are_offered(monkeypatch, tmp_path, url):
-    """이 값의 유일한 쓰임은 openUrl이고, 그것은 스킴에 따라 임의의 핸들러를 실행한다."""
+    """openUrl 可调用协议处理器，因此必须验证 URL 协议。"""
     _resolver(monkeypatch, {"url": url})
 
     assert origin.source_url(tmp_path / "lecture.mkv") is None
@@ -279,7 +250,7 @@ def test_a_web_url_passes_through(monkeypatch, tmp_path):
 
 def test_a_long_path_is_shortened_in_the_middle_but_kept_whole_in_the_tooltip(
         monkeypatch, hub_of):
-    """경로는 창을 밀어내지 않아야 하고, 전체 문자열은 어디서든 읽을 수 있어야 한다."""
+    """长路径不能撑大窗口，完整内容仍可获取。"""
     _resolver(monkeypatch, None)
     long_path = Path("/Users/uhd/" + "some-long-directory/" * 12 + "lecture.mkv")
     hub = hub_of(source=long_path)
@@ -288,13 +259,12 @@ def test_a_long_path_is_shortened_in_the_middle_but_kept_whole_in_the_tooltip(
     assert label.full_text() == str(long_path)
     assert label.text() != label.full_text()
     assert "…" in label.text()
-    assert label.text().endswith(".mkv"), "가운데를 줄이는 이유가 파일명을 남기는 것이다"
+    assert label.text().endswith(".mkv"), "中间省略须保留文件名"
     assert str(long_path) in label.toolTip()
 
 
 def test_a_long_path_does_not_widen_the_hub(monkeypatch, hub_of):
-    """QLabel의 기본 sizeHint는 문자열 전체 폭이다 — 그대로 두면 경로 길이가 창의
-    최소 폭이 되어, 한 번 열면 사용자가 창을 다시 줄일 수 없다."""
+    """标签 sizeHint 不能成为窗口不可缩小的最小宽度。"""
     _resolver(monkeypatch, None)
     short = hub_of(source=Path("/tmp/a.mkv"))
     long_ = hub_of(source=Path("/tmp/" + "long-directory/" * 30 + "a.mkv"))

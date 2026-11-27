@@ -1,55 +1,20 @@
-"""물리 키 해석 — 입력 소스(한글 IME 등)와 무관하게 같은 자리가 같은 키가 되도록.
+"""物理键解释，保证非拉丁输入法下快捷键可用。
 
-`QKeyEvent.key()`는 "누른 키"가 아니라 **그 키가 만들어 낸 문자**다. 한글 입력
-상태에서 K를 누르면 `key()`가 `Key_K`가 아니라 자모 'ㅏ'(U+314F)로 온다 —
-문자로 비교하는 단축키는 영문 입력일 때만 동작한다.
+QKeyEvent.key 返回布局产生的字符，不一定是物理键；macOS 韩语布局直接返回韩文字母，普通 QShortcut 也不会为无 Command 的单键自动回退拉丁键。
 
-macOS의 한글은 "라틴 배열 + IME"가 아니라 **비-ASCII 배열 그 자체**다.
-`TISCopyInputMethodKeyboardLayoutOverride()`가 `com.apple.keylayout.2SetHangul`
-(asciiCapable=0)을 돌려주고, 그 uchr 데이터가 가상 키 40(K)을 U+314F로 바로
-매핑한다 — 조합이 시작되기도 전에 레이아웃 단계에서 이미 한글이다. 그래서
-`QShortcut`으로 바꿔도 해결되지 않는다: Qt의 라틴 대체 경로는
-`QAppleKeyMapper::possibleKeyCombinations()`에서 ⌘(Command)이 눌린 경우로
-한정돼 있어(qapplekeymapper.mm), 수식 없는 단일 문자 단축키에는 아예 안 탄다.
-
-그래서 두 단계로 푼다.
-
-  ① `key()`가 쓸 수 있는 ASCII 키(0x20~0x7E)이거나 이름 있는 키(방향키 등)면
-     그대로 쓴다. AZERTY·Dvorak 사용자는 **자판에 찍힌 글자**대로 눌러야 하므로,
-     라틴 문자를 만들어 내는 레이아웃에서는 문자를 우선한다.
-  ② 아니면 네이티브 키코드로 되돌린다. 키코드는 자판의 **물리 위치**라 입력
-     소스·레이아웃과 무관하다 — 한글 상태에서도 QWERTY 자리로 잡힌다.
-
-키코드의 출처는 플랫폼마다 다르다.
-
-  macOS   `nativeVirtualKey()` = Carbon 가상 키코드(kVK_*). ANSI 자리 기준이라
-          입력 소스가 바뀌어도 그대로다. 값의 출처는 HIToolbox/Events.h.
-          (`nativeScanCode()`는 macOS에서 **항상 0**이다 — 쓸 수 없다.)
-  Windows `nativeVirtualKey()` = VK_*. 엄밀히는 이것도 레이아웃 의존이다 —
-          독일어 QWERTZ에서 Z 자리는 VK_Y로 온다. 그래도 문제가 없는 이유는
-          ①이 먼저 걸리기 때문이다: VK가 자리와 어긋나는 배열(QWERTZ·AZERTY)은
-          전부 ASCII를 만들어 내므로 ②까지 내려오지 않는다.
-  X11/Wayland `nativeScanCode()` = 하드웨어 키코드 = evdev 코드 + 8.
-          `nativeVirtualKey()`는 X11에서 KeySym이라 레이아웃은 물론 Shift에도
-          따라 변한다 — 쓰면 안 된다.
-
-표는 ANSI 메인 블록 전체를 담는다. 지금 단축키가 쓰는 키만 넣으면 다음에 키를
-하나 늘릴 때 조용히 한글에서만 안 먹는 구멍이 생긴다.
-"""
+优先使用可用 ASCII 或方向键等具名键，尊重 AZERTY/Dvorak 的字面布局；否则按平台原生键码回退到 QWERTY 物理位置。各平台键码来源由下方映射定义，Shift 单独读取 modifiers。"""
 import sys
 
 from PySide6.QtCore import Qt
 
-# Shift 변형은 대표 키로 접는다 — 조합 여부는 modifiers()로 따로 보므로,
-# 단축키 표는 "찍히지 않은 쪽" 하나만 알면 된다. (, → <, . → >, / → ?)
+# 将 Shift 标点变体归一到基本键，修饰状态单独读取 modifiers。
 _SHIFTED = {
     Qt.Key.Key_Less: Qt.Key.Key_Comma,
     Qt.Key.Key_Greater: Qt.Key.Key_Period,
     Qt.Key.Key_Question: Qt.Key.Key_Slash,
 }
 
-# (Qt.Key, macOS kVK, Windows VK, X11 keycode) — 한 줄이 한 물리 키다.
-# 플랫폼마다 표를 따로 두면 서로 어긋나므로 열로 붙여 한 곳에서 관리한다.
+# 每行对应同一物理键的 Qt、macOS、Windows、X11 代码，集中维护防止漂移。
 _KEY_TABLE = (
     (Qt.Key.Key_A, 0x00, 0x41, 38),
     (Qt.Key.Key_B, 0x0B, 0x42, 56),
@@ -116,7 +81,7 @@ _KEY_TABLE = (
     (Qt.Key.Key_Down, 0x7D, 0x28, 116),
 )
 
-# 이 플랫폼에서 읽을 QKeyEvent 접근자와, 그 값 → Qt.Key 표.
+# 按平台选择 QKeyEvent 原生访问器及代码映射。
 if sys.platform == "darwin":
     _COLUMN, NATIVE_FIELD = 1, "nativeVirtualKey"
 elif sys.platform == "win32":
@@ -124,21 +89,15 @@ elif sys.platform == "win32":
 else:
     _COLUMN, NATIVE_FIELD = 3, "nativeScanCode"
 
-#: 이 플랫폼의 네이티브 키코드 → Qt.Key. `physical_key`의 되돌림 표이자,
-#: 테스트가 "이 자리를 누른 이벤트"를 합성할 때 쓰는 유일한 출처다.
+# 本平台原生键码到 Qt.Key 的映射，也是测试合成物理按键的唯一来源。
 NATIVE_KEYCODES = {row[_COLUMN]: row[0] for row in _KEY_TABLE}
 
-# 이름 있는 키(방향키·Home 등)는 문자를 만들지 않으므로 레이아웃과 무관하다.
+# 方向键、Home 等不产生字符，与输入布局无关。
 _NAMED = frozenset(row[0] for row in _KEY_TABLE if row[0] > Qt.Key.Key_AsciiTilde)
 
 
 def physical_key(ev) -> int:
-    """키 이벤트에서 "어느 자리를 눌렀나"를 레이아웃·입력기와 무관하게 뽑는다.
-
-    돌려주는 값은 항상 Shift를 걷어낸 대표 Qt.Key다 — Shift 여부는 호출부가
-    `ev.modifiers()`로 따로 본다. 무엇으로도 해석되지 않으면 `ev.key()`를
-    그대로 돌려준다(단축키 표에 없으면 어차피 아무 일도 일어나지 않는다).
-    """
+    """从事件获取与输入法无关的键。返回去掉 Shift 变体的 Qt.Key，修饰键由调用方读取；无法解释时保留 ev.key，未映射快捷键自然不执行。"""
     key = _SHIFTED.get(ev.key(), ev.key())
     if Qt.Key.Key_Space <= key <= Qt.Key.Key_AsciiTilde or key in _NAMED:
         return key

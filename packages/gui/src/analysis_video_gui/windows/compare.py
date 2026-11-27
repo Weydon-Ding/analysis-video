@@ -1,9 +1,4 @@
-"""비교 리포트 창 — 사용자 GT 플래그 vs 로직 검출의 정량 비교.
-
-F키(또는 버튼)로 "여기서 추출됐어야 한다"를 기입하면, 허용오차 내 최근접
-채택 프레임과 매칭해 precision/recall을 산출한다. compare.json으로 내보내
-탐지기 튜닝의 정량 근거로 쓴다 — 초기 기획의 비교 메타데이터 출력 요건.
-"""
+"""对比人工真值标记与检测结果，在容差内最近匹配，计算 precision/recall，可导出 compare.json 支持检测器调优。"""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem,
@@ -28,8 +23,7 @@ class CompareWindow(ChildWindow):
         self._tol_label = QLabel()
         top.addWidget(self._tol_label)
         self._tol = QDoubleSpinBox()
-        # 창을 여는 것만으로 포커스를 가져가지 않게 — 그러면 전역 단축키가 죽는다.
-        # 클릭(또는 Tab)했을 때만 편집 포커스를 받고, Esc로 되돌린다.
+        # 仅点击或 Tab 时获取编辑焦点，打开窗口不能抢走全局快捷键；Esc 返回。
         self._tol.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._tol.setRange(0.5, 10.0)
         self._tol.setSingleStep(0.5)
@@ -53,8 +47,7 @@ class CompareWindow(ChildWindow):
         layout.addWidget(self._summary)
 
         self._table = QTableWidget(0, 4)
-        # 열 폭을 기본값에 두면 머리글이 언어에 따라 잘린다("Matched detection" 등).
-        # 네 열이 폭을 나눠 갖게 해 어느 언어에서도 머리글이 온전히 보이게 한다.
+        # 四列共享宽度，避免不同语言的标题被默认列宽截断。
         self._table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -79,22 +72,19 @@ class CompareWindow(ChildWindow):
         self._table.setHorizontalHeaderLabels([
             tr("compare.col_gt"), tr("compare.col_detected"),
             tr("compare.col_gap"), tr("compare.col_verdict")])
-        self._recompute()   # 요약·표 본문·FP 목록도 전부 문장이라 다시 계산한다
+        self._recompute()   # 摘要、表格正文与 FP 列表也须重新渲染。
 
     def _add_flag_here(self) -> None:
         self.session.flags.toggle(self.session.engine.position())
 
     def _on_cell_clicked(self, row: int, _col: int) -> None:
-        # 표는 '이 단위의 구간 안' 플래그만 시간순으로 채운다 — 전체 배열로 인덱싱하면
-        # 구간 밖 플래그가 있을 때 다른 행으로 이동한다
+        # 表格只列当前分析窗口内的标记，不能用全视频数组索引导致跳错行。
         flags = self._scoped_flags()
         if 0 <= row < len(flags):
             self.session.engine.seek(flags[row]["time"])
 
     def _scoped_flags(self) -> list[dict]:
-        """GT 플래그는 영상 전체에 대해 찍히지만 분석 단위는 일부만 본다.
-        분석하지 않은 구간의 GT를 분모에 넣으면 recall이 '안 본 만큼 실패'로
-        찍혀 지표가 무의미해진다."""
+        """人工标记属于全视频，但指标仅统计当前分析区间，不能把未分析区域计为漏检。"""
         lo, hi = self.session.store.window or [0.0, self.session.store.duration]
         return [f for f in self.session.flags.flags if lo <= f["time"] <= hi]
 
@@ -128,8 +118,7 @@ class CompareWindow(ChildWindow):
                 self._table.setItem(row, col, QTableWidgetItem(text))
 
         if not m["n_flags"]:
-            # 정답지가 없으면 검출 전부가 형식상 FP로 잡힌다 — 그 목록을 늘어놓으면
-            # 로직이 다 틀린 것처럼 읽힌다. 할 일을 알려주는 편이 정직하다.
+            # 无真值时不能列出全部检测为 FP，改为提示用户添加标记。
             self._fp_label.setText(tr("compare.no_gt"))
             return
         fp = m["extra_detected"]

@@ -1,9 +1,4 @@
-"""Session 허브 — 비시각 코디네이터.
-
-독립 윈도우들은 서로를 모른다: 시간은 engine(단일 클록), 데이터는 store,
-창의 생성·추적은 여기(WindowRegistry 역할)를 통해서만 흐른다.
-새 기능 = 창 클래스 하나를 REGISTRY에 등록하면 허브 체크리스트에 자동 노출.
-"""
+"""Session 是非可视协调中心。窗口彼此独立，时间由 engine、数据由 store、窗口创建跟踪由此统一管理；新窗口注册到 REGISTRY 后自动出现在控制中心。"""
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QObject, Signal
@@ -35,8 +30,7 @@ def _factories():
     }
 
 
-# (창 id, 이름 카탈로그 키) — 표시명은 언제나 현재 언어로 뽑는다. 여기 문자열을
-# 그대로 두면 언어를 바꿔도 창 제목과 허브 체크리스트만 옛 언어로 남는다.
+# 窗口 ID 与文案键配对，显示名动态按当前语言获取，避免切换后标题仍用旧语言。
 REGISTRY = [
     ("player", "win.player"),
     ("frame_sync", "win.frame_sync"),
@@ -49,9 +43,7 @@ WINDOW_KEY = dict(REGISTRY)
 
 DEFAULT_OPEN = ["player", "frame_sync", "dialogue", "timeline"]
 
-# 시간축 마크 종류 — (키, 이름 카탈로그 키, 기본 순회 대상)
-# STT 세그먼트는 긴 영상이면 수백 건이라 한 칸씩 넘기는 것이 의미가 없다.
-# 레인·범례에는 남기되 통합 순회에서는 빼고, 필요한 사람만 필터로 켠다.
+# 时间标记类型包含键、名称键和默认遍历状态。STT 分段过多，默认不加入统一跳转，但仍显示轨道与图例，可由用户开启。
 MARK_KINDS = [
     ("frame", "mark.frame", True),
     ("rejected", "mark.rejected", True),
@@ -65,7 +57,7 @@ _MARK_KEY = {kind: key for kind, key, _ in MARK_KINDS}
 
 
 def mark_label(kind: str) -> str:
-    """마크 종류의 현재 언어 표시명. 모듈 상수로 굳히면 언어 전환을 못 따라간다."""
+    """动态获取标记类型名称，不固化为模块常量。"""
     return tr(_MARK_KEY.get(kind, kind))
 
 
@@ -74,10 +66,7 @@ def window_label(wid: str) -> str:
 
 
 def source_label(source: str) -> str:
-    """검출 근거(sources)의 표시명 — 모르는 값은 원문 그대로 보여 준다.
-
-    sources는 파이프라인이 늘릴 수 있는 열린 집합이다. 없는 키를 지어내는 대신
-    원문을 통과시켜야 새 근거가 생겨도 화면이 비지 않는다."""
+    """检测依据为开放集合，未知值原样显示，不虚构目录键或留空。"""
     key = f"source.{source}"
     return tr(key) if i18n.has(key) else source
 
@@ -85,22 +74,21 @@ def source_label(source: str) -> str:
 class Session(QObject):
     showRejectedChanged = Signal(bool)
     windowsChanged = Signal()
-    traverseChanged = Signal()           # 순회 대상 종류가 바뀜
-    markJumped = Signal(str, str)        # (종류 키, 사람이 읽을 설명)
+    traverseChanged = Signal()           # 遍历的标记类型改变。
+    markJumped = Signal(str, str)        # 类型键与可读说明。
 
-    unitChanged = Signal(str)            # 분석 단위 전환
-    languageChanged = Signal(str)        # UI 언어 전환 — 창들이 retranslate()로 따라온다
+    unitChanged = Signal(str)            # 切换分析单位。
+    languageChanged = Signal(str)        # UI 语言改变，窗口调用 retranslate 跟随。
 
     def __init__(self, video_path: Path, out_dir: Path, unit: str | None = None):
         super().__init__()
         self.video_path = video_path
-        self.root = out_dir            # 영상 단위 — 전사·검출 캐시·GT 플래그가 여기
+        self.root = out_dir            # 视频根目录存转录、检测缓存与人工标记。
         self.store = Store(video_path, out_dir, unit)
         self.engine = PlayerEngine(video_path, self.store.duration)
         self.flags = FlagStore(self.root)
         self.settings = app_settings()
-        # 탈락 후보는 기본 표시 — "왜 안 뽑혔나"가 검토의 절반이고, 실측 탈락 수는
-        # 채택의 1/5 수준이라 화면을 어지럽히지 않는다. R로 끈다.
+        # 默认显示淘汰候选，方便审查为何未提取；按 R 可关闭。
         self.show_rejected = True
         self.traverse = {k for k, _, on in MARK_KINDS if on}
         self.windows: dict[str, object] = {}
@@ -108,17 +96,13 @@ class Session(QObject):
 
     @property
     def out_dir(self) -> Path:
-        """현재 분석 단위의 디렉토리 — 이미지·metadata·compare.json이 있는 곳.
-
-        단위마다 달라지므로 스냅샷으로 들고 있으면 안 된다. Store가 유일한 원천이고
-        여기서는 위임만 한다 — 단위를 갈아타면 이 값도 따라간다.
-        영상 전체에 걸린 것(전사·GT 플래그)은 `root`."""
+        """当前分析单位目录随 Store 动态变化，不能缓存快照；视频级转录及标记使用 root。"""
         return self.store.out_dir
 
-    # ---------- 마크 순회 ----------
+    # 标记遍历。
 
     def mark_times(self, kind: str) -> list[float]:
-        """마크 종류별 착지 시각. 플래그만 FlagStore 소관이고 나머지는 산출물."""
+        """按类型提供跳转时间；人工标记来自 FlagStore，其余来自产物。"""
         return self.flags.times() if kind == "flag" else self.store.mark_times(kind)
 
     def set_traverse(self, kind: str, on: bool) -> None:
@@ -126,10 +110,7 @@ class Session(QObject):
         self.traverseChanged.emit()
 
     def jump_mark(self, forward: bool = True, kinds=None) -> float | None:
-        """이전/다음 마크로 정확히 이동. kinds가 없으면 켜 둔 종류 전부를 섞는다.
-
-        드래그로 눈대중 조준하는 대신 마크에 정확히 착지시키는 것이 목적이므로,
-        후보 중 **가장 가까운 것**을 고른다(종류 우선순위 없음)."""
+        """准确跳转前后最近标记，不按类型设优先级；未指定 kinds 时混合当前启用类型。"""
         kinds = self.traverse if kinds is None else set(kinds)
         now = self.engine.position()
         best: tuple[float, str] | None = None
@@ -152,7 +133,7 @@ class Session(QObject):
         return tr("mark.described", label=mark_label(kind), index=idx,
                   total=len(times), time=t)
 
-    # ---------- 창 관리 ----------
+    # 窗口管理。
 
     def open_window(self, wid: str):
         if wid in self.windows:
@@ -172,7 +153,7 @@ class Session(QObject):
         return w
 
     def window_title(self, wid: str) -> str:
-        """창 제목은 세션이 조립한다 — 어느 영상의 어느 창인지가 창마다 같은 규칙."""
+        """Session 统一组装窗口标题，保持视频名与窗口类型格式一致。"""
         return f"{window_label(wid)} — {self.video_path.name}"
 
     def close_window(self, wid: str) -> None:
@@ -185,7 +166,7 @@ class Session(QObject):
         try:
             self.windowsChanged.emit()
         except RuntimeError:
-            pass  # 앱 종료 중 — 수신자(허브)가 이미 파괴된 뒤의 destroyed 콜백
+            pass  # 退出期间控制中心已销毁，忽略迟到的 destroyed 回调。
 
     def save_layout(self) -> None:
         self.settings.setValue("open_windows", list(self.windows.keys()))
@@ -195,22 +176,19 @@ class Session(QObject):
 
     def restore_layout(self) -> None:
         saved = self.settings.value("open_windows")
-        # 저장된 적 없음(None) → 기본 배치. 저장된 빈 목록 → 사용자 의도이므로 존중
+        # 从未保存时用默认布局；已保存空列表代表用户选择，须尊重。
         wids = DEFAULT_OPEN if saved is None else (saved if isinstance(saved, list) else [saved])
         for wid in wids:
             if wid in WINDOW_KEY:
                 self.open_window(wid)
 
-    # ---------- 상태 ----------
+    # 状态。
 
     def set_language(self, code: str) -> None:
-        """UI 언어 전환 — 창을 다시 만들지 않고 문자열만 갈아끼운다.
-
-        재생성 방식이면 배율·스크롤·선택 같은 검토 중 상태가 통째로 날아간다.
-        창 제목은 세션 소관이라 여기서 직접 갈고, 창 내부는 languageChanged를 받아
-        각자 retranslate()한다."""
+        """切换语言只替换文字，不重建窗口，保留缩放、滚动和选择。Session 更新标题，窗口监听 languageChanged 重译内部内容。"""
         if not i18n.set_language(code):
             return
+        code = i18n.current()
         self.settings.setValue(i18n.SETTINGS_KEY, code)
         self.settings.sync()
         for wid, w in self.windows.items():
@@ -218,8 +196,7 @@ class Session(QObject):
         self.languageChanged.emit(code)
 
     def set_unit(self, name: str) -> None:
-        """분석 단위 전환 — 데이터만 갈아끼우면 창들이 store.reloaded로 따라온다.
-        영상·클록·GT 플래그는 영상의 것이므로 그대로 둔다."""
+        """切换分析单位只换数据，窗口响应 store.reloaded；视频、时钟和人工标记保持。"""
         self.store.set_unit(name)
         self.unitChanged.emit(name)
 
@@ -229,7 +206,7 @@ class Session(QObject):
 
     def show_shortcut_help(self) -> None:
         if getattr(self, "_help_open", False):
-            return  # 중첩 모달 방지
+            return  # 防止嵌套模态框。
         self._help_open = True
         try:
             box = QMessageBox()

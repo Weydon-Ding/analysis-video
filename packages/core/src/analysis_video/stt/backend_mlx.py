@@ -1,4 +1,4 @@
-"""macOS Apple Silicon 1순위 백엔드 — MLX(Metal) 가속. 실측 37.6배 실시간(tiny)."""
+"""Apple Silicon 首选的 MLX/Metal 后端，tiny 模型曾实测达到 37.6 倍实时速度。"""
 import numpy as np
 
 from .base import build_result, build_source, model_download_guard
@@ -14,7 +14,7 @@ MODEL_REPOS = {
 
 
 def model_repo(model_size: str) -> str:
-    """가중치가 내려오는 HuggingFace 저장소 — doctor가 캐시 유무를 볼 때도 쓴다."""
+    """获取模型的 Hugging Face 仓库，亦供 doctor 检查缓存。"""
     return MODEL_REPOS[model_size]
 
 
@@ -34,10 +34,7 @@ def transcribe(audio: np.ndarray, model_size: str, language: str | None = None) 
         {"word": w["word"].strip(), "start": float(w["start"]), "end": float(w["end"])}
         for s in result["segments"] for w in s.get("words", [])
     ]
-    # 감지한 언어를 반드시 남긴다. language 인자를 준 실행에서는 그 값이 그대로
-    # 돌아오고, 안 준 실행에서는 모델이 오디오를 듣고 고른 값이 온다 — 후자가
-    # 없으면 "영어 영상인데 왜 한국어 대사가 없나"를 산출물만 보고 답할 수 없다.
-    # 선언이 아니라 감지라는 사실은 source.kind가 이미 말한다(base.build_source).
+    # 保留语言：显式指定时为该值，否则为模型检测值，以便从产物追查语言选择。source.kind 已区分检测与声明。
     return build_result(result["text"], segments, words,
                         backend="mlx", device="metal", model=repo,
                         source=build_source("whisper", language=result["language"]))

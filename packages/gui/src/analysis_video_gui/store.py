@@ -1,9 +1,4 @@
-"""`.analysis/` 산출물 로더 — 코어가 만든 파일을 읽기만 한다(재구현 0).
-
-GUI에 보이는 것 = 실제 파이프라인 산출물이 되도록 metadata.json / frames.json /
-transcript.json / detect_signals.npz 를 그대로 노출하고, 파일 변경을 감시해
-CLI가 재분석하면 자동으로 갱신 신호를 낸다.
-"""
+"""只读取核心生成的 .analysis 产物，不重新实现分析；监听 metadata、frames、transcript 和信号缓存变化，CLI 重算后通知刷新。"""
 import bisect
 import json
 from collections import Counter
@@ -22,19 +17,19 @@ class Store(QObject):
                  parent=None):
         super().__init__(parent)
         self.video_path = video_path
-        self.root = out_dir            # 영상 단위 — 전사·검출 캐시가 여기 있다
+        self.root = out_dir            # 视频根目录存转录及检测缓存。
         self.unit = unit or self._first_unit()
         self.out_dir = self.root / "runs" / self.unit if self.unit else self.root
         self.window: list[float] = [0.0, 0.0]
 
         self.metadata: dict = {}
-        self.frames: list[dict] = []       # 채택 프레임 (시간순)
+        self.frames: list[dict] = []       # 按时间排序的采纳帧。
         self.rejected: list[dict] = []
         self.requested: list[dict] = []
         self.segments: list[dict] = []
         # times/anchor/rate/area + anchor_threshold/rate_threshold/cut_area_threshold
         self.series: dict | None = None
-        self.transitions: list[tuple[float, float]] = []  # (전환 시작, 트리거) 구간
+        self.transitions: list[tuple[float, float]] = []  # 转场开始至触发点的区间。
         self.duration: float = 0.0
         self.screens: list[list[float]] = []
 
@@ -55,8 +50,7 @@ class Store(QObject):
         self._debounce.start()
 
     def _rearm_watcher(self) -> None:
-        """감시 경로를 매번 다시 건다 — out_dir가 아직 없을 수도 있고(첫 분석 전),
-        frames 재실행이 디렉토리를 지웠다 다시 만들면 기존 감시가 끊기기 때문."""
+        """重新挂载文件监听，兼容首次尚无目录及重算删除重建目录造成的监听断开。"""
         watched = set(self._watcher.directories()) | set(self._watcher.files())
         targets = [self.root, self.out_dir.parent, self.out_dir,
                    self.out_dir / "metadata.json", self.root / "transcript.json"]
@@ -64,7 +58,7 @@ class Store(QObject):
             if p.exists() and str(p) not in watched:
                 self._watcher.addPath(str(p))
 
-    # ---------- 로드 ----------
+    # 加载。
 
     def reload(self) -> None:
         self.metadata = self._read_json("metadata.json") or {}
@@ -83,8 +77,7 @@ class Store(QObject):
 
         self.window = self.metadata.get("window", [0.0, self.duration])
         self.screens = self.metadata.get("screens", [])
-        # 시계열은 측정 캐시(영상 전체분), 사건과 임계는 이 단위의 frames.json.
-        # 측정과 판단이 갈라져 있으므로 읽는 곳도 갈라진다.
+        # 全视频时间序列来自共享测量缓存，事件与阈值来自当前单位 frames.json，分别读取。
         build = self._read_json("frames.json") or {}
         params = build.get("params", {})
         npz = self.root / "detect_signals.npz"
@@ -105,8 +98,7 @@ class Store(QObject):
                 }
             except Exception:
                 self.series = None
-        # 변화가 일어나고 있던 구간 — 사건 시각부터 새 화면이 잡힌 시각까지.
-        # 검출기가 "왜 여기서 끊었는가"를 설명하는 유일한 증거다.
+        # 从事件到新画面截图的变化区间，用于解释为何在此切分。
         lo, hi = self.window
         self.transitions = [(float(e["time"]), float(e["after_time"]))
                             for e in build.get("events", [])
@@ -116,7 +108,7 @@ class Store(QObject):
         self._seg_starts = [s["start"] for s in self.segments]
         self.reloaded.emit()
 
-    # ---------- 분석 단위 ----------
+    # 分析单位。
 
     def available_units(self) -> list[dict]:
         idx = self.root / "runs" / "index.json"
@@ -132,7 +124,7 @@ class Store(QObject):
         return entries[0]["name"] if entries else None
 
     def set_unit(self, name: str) -> None:
-        """다른 분석 단위로 갈아탄다 — 창들은 reloaded 신호로 알아서 따라온다."""
+        """切换单位并发 reloaded，由窗口自行刷新。"""
         if name == self.unit:
             return
         self.unit = name
@@ -147,14 +139,12 @@ class Store(QObject):
         try:
             return json.loads(p.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            return None  # CLI가 쓰는 도중일 수 있음 — 다음 감시 이벤트에서 재시도
+            return None  # CLI 可能正在写入，读取失败时等待下一次监听事件。
 
-    # ---------- 시간 조회 (동기 패널들의 공용 프리미티브) ----------
+    # 同步面板共用的时间查询。
 
     def frame_index_at(self, t: float) -> int | None:
-        """t가 속한 채택 프레임 인덱스 — 프레임 i의 구간은 [time_i, time_{i+1}).
-        metadata 시각은 2자리 반올림이라 실제 PTS와 최대 수십 ms 어긋난다 —
-        경계에서 한 칸 이전 구간을 가리키지 않게 엡실론을 둔다."""
+        """返回 t 所在采纳帧索引，区间为 [time_i, time_{i+1})；考虑 metadata 两位小数与真实 PTS 的误差，边界加容差。"""
         i = bisect.bisect_right(self._frame_starts, t + 0.05) - 1
         return i if i >= 0 else None
 
@@ -168,11 +158,11 @@ class Store(QObject):
         return [r for r in self.rejected if start <= r["time"] < end]
 
     def source_counts(self) -> Counter:
-        """검출 근거별 채택 프레임 수 — 복합 근거는 각 근거에 모두 계상한다."""
+        """按检测依据统计采纳帧，多依据帧分别计入各类。"""
         return Counter(s for f in self.frames for s in f["sources"])
 
     def series_at(self, t: float) -> tuple[float, float, float] | None:
-        """t 시점의 (anchor diff, 순간 변화율, 컷 면적) 원값 — 정규화 전 그대로."""
+        """返回 t 的原始 anchor diff、瞬时变化率、切换面积，不归一化。"""
         if self.series is None:
             return None
         i = int(np.searchsorted(self.series["times"], t))
@@ -193,7 +183,7 @@ class Store(QObject):
         return self._jump(self._frame_starts, t, forward)
 
     def mark_times(self, kind: str) -> list[float]:
-        """마크 종류별 착지 시각 목록 (시간 오름차순). 순회의 단일 원천."""
+        """按类型返回升序标记时间，作为遍历的唯一来源。"""
         return {
             "frame": self._frame_starts,
             "rejected": sorted(r["time"] for r in self.rejected),

@@ -1,23 +1,6 @@
-"""타임라인 창 — YouTube 자막 편집기 방식의 멀티트랙 시간축 (pyqtgraph).
+"""多轨时间线展示采纳帧、淘汰帧、按需截图、画面边界、STT 和人工标记。图例包含含义、颜色及数量，区分零数据与隐藏；悬停显示原始读数。
 
-읽히는 그래프를 목표로 한다: 좌측 범례가 모든 색·기호의 뜻과 **현재 개수**를
-같이 들고 있어서, 비어 있는 레인이 "데이터가 0건"인지 "숨겼는지"를 화면에서
-바로 구분할 수 있다. 마우스를 올리면 그 시각의 프레임·대사·변화량 원값이
-판독 줄에 나온다.
-
-레인(위→아래): 채택 프레임(검출 근거별 색, 복합 근거는 흰 테두리), 탈락 후보 ✗,
-주문 추출 ◆, 화면 경계 │, STT 세그먼트, GT 플래그, 그리고 아래 절반이
-신호 진단 — 변화 구간 음영 위에 anchor diff·순간 변화율·컷 면적을 각자의
-기준선과 함께 따로 쌓는다. 세 곡선은 읽는 방향이 다르다(anchor diff와 컷 면적은
-넘겨야 전환 시작, 순간 변화율은 내려가야 트리거) — 겹쳐 그리면 해독이 불가능해서
-분리했다. 전환 시작은 anchor diff(점진 누적)와 컷 면적(컷)의 OR라 둘 다 보여야
-"왜 여기서 끊었나"를 읽을 수 있다.
-
-드래그의 의미는 도구가 정한다. 기본은 스크럽 — 검토 작업의 대부분이 시간축을
-훑는 일이라 드래그가 곧 재생 위치 이동이어야 하고, 화면은 놓기 전에 따라와야
-한다. 이동(팬)은 도구 전환 없이 Space 홀드로도 되며(그림 편집기 관례), 끌지
-않고 떼면 평소대로 재생/정지다.
-"""
+三种信号各用独立轨道及阈值，避免不同判读方向混淆；转场区间用阴影。默认拖动即实时预览；按住 Space 临时平移，轻按则播放或暂停。"""
 import math
 
 import numpy as np
@@ -32,7 +15,7 @@ from ..keys import physical_key
 from ..session import MARK_KINDS, Session, mark_label, source_label
 from . import ChildWindow, fmt_time
 
-# 범례 체크박스에 쓰는 마크 종류별 색·기호 (레인에 그리는 것과 같아야 한다)
+# 图例颜色和符号须与轨道一致。
 KIND_STYLE = {
     "frame": ((60, 160, 90), "■"),
     "rejected": ((187, 85, 85), "✗"),
@@ -43,7 +26,7 @@ KIND_STYLE = {
     "transition": ((120, 120, 170), "▬"),
 }
 
-# ---------- 레인 기하 (y는 0=바닥, 위로 증가) ----------
+# 轨道几何：y=0 为底部，向上增加。
 Y_RANGE = (0.0, 9.0)
 LANE_FRAMES = (7.95, 8.85)
 LANE_REJECTED = 7.5
@@ -51,12 +34,12 @@ LANE_REQUESTED = 7.05
 LANE_SCREENS = 6.6
 LANE_STT = (5.95, 6.3)
 LANE_FLAGS = 5.5
-LANE_ANCHOR = (3.4, 4.6)   # anchor diff — 기준선을 넘겨야 전환 시작(점진 누적)
-LANE_RATE = (1.85, 3.05)   # 순간 변화율 — 기준선 아래로 내려가야 트리거
-LANE_AREA = (0.3, 1.5)     # 컷 면적 — 기준선을 넘겨야 전환 시작(컷)
-DIFF_BAND = (LANE_AREA[0], LANE_ANCHOR[1])   # 전환 구간 음영이 덮는 범위
+LANE_ANCHOR = (3.4, 4.6)   # 锚点差异超过阈值表示累积变化。
+LANE_RATE = (1.85, 3.05)   # 瞬时变化率低于阈值表示稳定触发。
+LANE_AREA = (0.3, 1.5)     # 切换面积超过阈值表示切换。
+DIFF_BAND = (LANE_AREA[0], LANE_ANCHOR[1])   # 转场阴影覆盖范围。
 
-# 레인 눈금은 (y, 이름 카탈로그 키) — 상수로 굳히면 언어 전환을 못 따라간다
+# 刻度保存位置与名称键，动态随语言切换。
 LANE_TICK_KEYS = [
     (sum(LANE_FRAMES) / 2, "lane.frames"), (LANE_REJECTED, "lane.rejected"),
     (LANE_REQUESTED, "lane.requested"), (LANE_SCREENS, "lane.screens"),
@@ -69,10 +52,10 @@ LANE_TICK_KEYS = [
 def _lane_ticks() -> list[tuple[float, str]]:
     return [(y, tr(key)) for y, key in LANE_TICK_KEYS]
 
-# 정규화 배율: 임계값이 각 레인의 이 비율 위치에 오도록 잡는다
-ANCHOR_FULL = 4.0   # anchor diff == 4×임계에서 레인 천장
-RATE_FULL = 6.0     # rate == 6×임계에서 레인 천장
-AREA_FULL = 4.0     # cut_area == 4×임계에서 레인 천장
+# 归一化比例使阈值位于各轨道指定高度。
+ANCHOR_FULL = 4.0   # 锚点差异轨顶部为阈值的四倍。
+RATE_FULL = 6.0     # 变化率轨顶部为阈值的六倍。
+AREA_FULL = 4.0     # 切换面积轨顶部为阈值的四倍。
 
 SOURCE_COLORS = {
     "screen-start": (60, 160, 90),
@@ -81,11 +64,11 @@ SOURCE_COLORS = {
 }
 SOURCE_ORDER = ["screen-end", "screen-start", "initial"]
 
-MIN_SPAN = 2.0        # 최대 확대에서 보이는 시간 폭(초)
-ZOOM_STEPS = 1000     # 배율 슬라이더 해상도 (로그 눈금)
-SNAP_PIXELS = 12      # 클릭 스냅 허용오차 — 시간이 아니라 화면 픽셀 기준(편집기 관례)
+MIN_SPAN = 2.0        # 最大放大时可见时间宽度（秒）。
+ZOOM_STEPS = 1000     # 对数缩放滑块的分辨率。
+SNAP_PIXELS = 12      # 吸附容差按屏幕像素而非时间设置。
 
-# (도구 키, 가속키) — 이름과 설명은 `tool.<키>` / `tool.<키>.hint`로 카탈로그에서 온다
+# 工具键与快捷键配对，名称及说明来自 tool.<键> 和对应 hint。
 TOOLS = [("scrub", "V"), ("pan", "H"), ("zoom", "Z")]
 TOOL_CURSOR = {
     "scrub": Qt.CursorShape.SizeHorCursor,
@@ -99,7 +82,7 @@ def _swatch(color: tuple, glyph: str = "■") -> str:
 
 
 class _TimelineViewBox(pg.ViewBox):
-    """드래그의 의미를 현재 도구에 따라 갈라 보내는 뷰박스."""
+    """按当前工具分派拖动行为的 ViewBox。"""
 
     def __init__(self, owner: "TimelineWindow"):
         super().__init__()
@@ -116,11 +99,10 @@ class _TimelineViewBox(pg.ViewBox):
         super().mouseDragEvent(ev, axis=axis)
 
     def wheelEvent(self, ev, axis=None) -> None:
-        # 휠 줌은 도구와 무관하게 항상 살아 있어야 한다. 기본 구현은
-        # mouseEnabled가 꺼진 축을 무시하므로(스크럽 도구가 그렇다) 직접 처리한다.
+        # 滚轮缩放始终可用；默认实现会忽略禁用轴，故自行处理。
         ev.accept()
         center = float(self.mapSceneToView(ev.scenePos()).x())
-        # 기본 구현의 지수는 '보이는 폭'의 배율이라 배율(=duration/폭)과는 부호가 반대
+        # 可见宽度与放大倍数互为反比，指数符号相反。
         self._owner.zoom_by(1.02 ** (-ev.delta() * self.state["wheelScaleFactor"]), center)
 
 
@@ -131,8 +113,8 @@ class TimelineWindow(ChildWindow):
 
         self._tool = "scrub"
         self._space_held = False
-        self._space_panned = False   # Space 홀드 중 실제로 끌었는가 (탭과 구분)
-        self._dragging = False       # 재생 커서를 직접 잡고 있는가
+        self._space_panned = False   # 记录 Space 按住期间是否真正拖动，区别轻按。
+        self._dragging = False       # 是否直接拖动播放光标。
         self._syncing_zoom = False
 
         outer = QVBoxLayout(self)
@@ -170,7 +152,7 @@ class TimelineWindow(ChildWindow):
                                                  pen=None, hoverable=True,
                                                  tip=lambda x, y, data: data)
 
-        self._retranslate_chrome()  # 축 라벨·눈금·도구 이름 (_build는 그래프 본체)
+        self._retranslate_chrome()  # 轴标签、刻度和工具名；_build 负责图表主体。
         self._build()
         self.bind(session.store.reloaded, self._build)
         self.bind(session.flags.changed, self._on_flags_changed)
@@ -182,7 +164,7 @@ class TimelineWindow(ChildWindow):
         self._pw.scene().sigMouseMoved.connect(self._on_hover)
         vb.sigXRangeChanged.connect(self._sync_zoom_ui)
 
-    # ---------- 도구 막대 ----------
+    # 工具栏。
 
     def _build_toolbar(self) -> QHBoxLayout:
         bar = QHBoxLayout()
@@ -193,7 +175,7 @@ class TimelineWindow(ChildWindow):
             b = QToolButton()
             b.setCheckable(True)
             b.setChecked(key == self._tool)
-            # 포커스를 잡으면 전역 단축키가 이 버튼에 먹힌다 — 도구 막대는 포커스 밖
+            # 工具栏不获取焦点，避免吞掉全局快捷键。
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(lambda _c, k=key: self.set_tool(k))
             self._tool_group.addButton(b)
@@ -227,19 +209,18 @@ class TimelineWindow(ChildWindow):
 
     def _zoom_button(self, key: str, text: str, cb) -> QToolButton:
         b = QToolButton()
-        b.setText(text)   # 기호 버튼 — 설명(툴팁)만 언어를 탄다
+        b.setText(text)   # 符号按钮仅翻译提示。
         b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         b.clicked.connect(lambda: cb())
         self._zoom_buttons[key] = b
         return b
 
-    # ---------- 범례 ----------
+    # 图例。
 
     def _build_legend(self) -> QWidget:
-        """범례이자 순회 필터. 체크박스가 곧 ↓/↑와 클릭 스냅의 대상 목록이다 —
-        각 종류의 뜻·색·개수를 이미 들고 있는 자리라 필터를 따로 둘 이유가 없다."""
+        """图例同时作为遍历与吸附过滤器，复用各类名称、颜色和数量，无需另建过滤面板。"""
         box = QWidget()
-        # 그래프를 설명하는 패널이므로 그래프와 같은 배경 — 시선이 두 번 적응하지 않게
+        # 说明面板与图表背景一致，减少视觉切换。
         box.setStyleSheet("background:#181818; color:#ddd;")
         lay = QVBoxLayout(box)
         lay.setContentsMargins(8, 4, 6, 4)
@@ -255,9 +236,9 @@ class TimelineWindow(ChildWindow):
         self._kind_boxes: dict[str, QCheckBox] = {}
         for kind, _key, _default in MARK_KINDS:
             color, glyph = KIND_STYLE[kind]
-            cb = QCheckBox()          # 텍스트는 _update_legend가 개수와 함께 채운다
+            cb = QCheckBox()          # 文字和数量由 _update_legend 填入。
             cb.setChecked(kind in self.session.traverse)
-            cb.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 전역 단축키를 뺏기지 않게
+            cb.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 避免抢占全局快捷键。
             cb.setStyleSheet(f"color: rgb{color};")
             cb.toggled.connect(lambda on, k=kind: self.session.set_traverse(k, on))
             self._kind_boxes[kind] = cb
@@ -269,16 +250,14 @@ class TimelineWindow(ChildWindow):
         lay.addWidget(self._legend_tail)
         lay.addStretch(1)
 
-        # 범례 높이는 언어(문장 길이)와 임계값 표시 유무에 따라 달라진다. 창 높이에
-        # 그대로 담으면 넘치는 만큼이 조용히 잘리고, 못 본 항목을 "없는 것"으로 읽게
-        # 된다 — 색·기호의 뜻을 담은 패널에서 그건 그래프를 오독시킨다.
+        # 不同语言与阈值显示使图例高度变化，需可滚动，不能静默裁掉项目导致误读。
         scroll = QScrollArea()
         scroll.setWidget(box)
         scroll.setWidgetResizable(True)
         scroll.setFixedWidth(254)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 전역 단축키를 뺏기지 않게
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 避免抢占全局快捷键。
         scroll.setStyleSheet("background:#181818;")
         return scroll
 
@@ -328,18 +307,17 @@ class TimelineWindow(ChildWindow):
             tail.append(tr("timeline.no_series"))
         self._legend_tail.setText("<br>".join(tail))
 
-    # ---------- 현지화 ----------
+    # 本地化。
 
     def retranslate(self) -> None:
         self._retranslate_chrome()
-        # 기준선 라벨이 그래프 아이템 생성 시점에 박히므로 다시 그린다. 보던 구간은
-        # 지킨다 — 언어를 바꿨다고 확대해 둔 자리를 잃으면 검토가 끊긴다.
+        # 阈值标签在图元创建时固定，需重绘；保留已缩放区间，避免打断审阅。
         (x0, x1), _ = self._pw.getViewBox().viewRange()
         self._build()
         self._pw.setXRange(x0, x1, padding=0)
 
     def _retranslate_chrome(self) -> None:
-        """그래프 바깥(축·도구 막대·범례 머리말·판독 줄)의 문자열."""
+        """更新图表外的轴、工具栏、图例标题与读数文本。"""
         self._pw.setLabel("bottom", tr("timeline.axis_time"))
         self._pw.getAxis("left").setTicks([_lane_ticks()])
         for key, accel in TOOLS:
@@ -354,15 +332,15 @@ class TimelineWindow(ChildWindow):
         self._legend_check.setText(tr("timeline.legend_check"))
         self._readout.setText(tr("timeline.readout_idle"))
 
-    # ---------- 도구 ----------
+    # 工具。
 
     def set_tool(self, key: str) -> None:
         self._tool = key
-        self._tool_buttons[key].setChecked(True)  # 그룹이 배타라 나머지는 자동 해제
+        self._tool_buttons[key].setChecked(True)  # 互斥组自动取消其他工具。
         self._apply_tool()
 
     def effective_tool(self) -> str:
-        """Space 홀드는 어떤 도구 위에서도 임시 이동으로 덮어쓴다."""
+        """按住 Space 临时覆盖任意工具为平移。"""
         return "pan" if self._space_held else self._tool
 
     def _apply_tool(self) -> None:
@@ -381,8 +359,8 @@ class TimelineWindow(ChildWindow):
             self._space_panned = True
 
     def handle_shortcut(self, ev) -> bool:
-        """활성 창 우선권으로 받는 키 — Space는 홀드-이동, 탭은 재생/정지."""
-        key = physical_key(ev)   # 문자가 아니라 자리 — 한글 입력에서도 같게 동작
+        """活动窗口优先处理：Space 按住平移，轻按播放/暂停。"""
+        key = physical_key(ev)   # 按位置解释，兼容非拉丁输入法。
         tool_key = {Qt.Key.Key_V: "scrub", Qt.Key.Key_H: "pan",
                     Qt.Key.Key_Z: "zoom"}.get(key)
         if tool_key is not None:
@@ -392,7 +370,7 @@ class TimelineWindow(ChildWindow):
         if key != Qt.Key.Key_Space:
             return False
         if ev.isAutoRepeat():
-            return True   # 홀드 유지 — 자동 반복이 재생 토글로 새지 않게
+            return True   # 自动重复只维持按住状态，不能触发播放切换。
         if ev.type() == QEvent.Type.KeyPress:
             self._space_held = True
             self._space_panned = False
@@ -401,10 +379,10 @@ class TimelineWindow(ChildWindow):
         self._space_held = False
         self._apply_tool()
         if not self._space_panned:
-            self.session.engine.toggle()  # 끌지 않았으면 평소의 Space
+            self.session.engine.toggle()  # 未拖动则按普通 Space 处理。
         return True
 
-    # ---------- 배율 ----------
+    # 缩放。
 
     def _zoom_max(self) -> float:
         return max(1.0, self.session.store.duration / MIN_SPAN)
@@ -424,7 +402,7 @@ class TimelineWindow(ChildWindow):
         dur = max(self.session.store.duration, 1.0)
         span = dur / min(max(1.0, z), self._zoom_max())
         if center is None:
-            # 재생 커서가 보이면 그것을 축으로 — 확대해도 보던 지점을 놓치지 않는다
+            # 播放光标可见时以它为缩放中心，保留当前观察点。
             (x0, x1), _ = self._pw.getViewBox().viewRange()
             t = self.session.engine.position()
             center = t if x0 <= t <= x1 else (x0 + x1) / 2
@@ -445,11 +423,11 @@ class TimelineWindow(ChildWindow):
         self._syncing_zoom = False
         self._zoom_label.setText(f"{z:.1f}×")
 
-    # ---------- 구성 ----------
+    # 图表构建。
 
     @staticmethod
     def _frame_style(sources: list[str]) -> tuple:
-        """복합 근거는 흰 테두리로 구분 — 색은 우선순위가 가장 높은 근거를 쓴다."""
+        """多依据帧用白色边框区分，填色取最高优先级依据。"""
         primary = next((s for s in SOURCE_ORDER if s in sources),
                        sources[0] if sources else "initial")
         color = SOURCE_COLORS.get(primary, (120, 120, 120))
@@ -463,8 +441,7 @@ class TimelineWindow(ChildWindow):
         self._pw.setLimits(xMin=-duration * 0.02, xMax=duration * 1.02)
         self._pw.setXRange(0, duration, padding=0.01)
 
-        # 레인 경계 — 이산 마크 영역과 변화량 영역, 그리고 세 곡선 사이를 가른다.
-        # 경계가 없으면 곡선 스파이크가 위 레인의 마크처럼 읽힌다(구 레이아웃의 결함).
+        # 明确分隔离散标记区与三条信号轨，避免尖峰被误读为上一轨标记。
         for y in ((LANE_FLAGS + LANE_ANCHOR[1]) / 2,
                   (LANE_ANCHOR[0] + LANE_RATE[1]) / 2,
                   (LANE_RATE[0] + LANE_AREA[1]) / 2):
@@ -472,8 +449,7 @@ class TimelineWindow(ChildWindow):
                                              pen=pg.mkPen((70, 70, 70), width=1)))
 
         if st.transitions:
-            # 변화량 레인 전체를 덮는 음영 — 곡선이 이 구간 안에서 오르내리다
-            # 안정되어 트리거된 것이 보인다
+            # 转场阴影覆盖全部信号轨，展示变化到稳定触发的过程。
             self._pw.addItem(pg.BarGraphItem(
                 x0=[a for a, _ in st.transitions],
                 x1=[max(b, a + duration * 0.0004) for a, b in st.transitions],
@@ -481,10 +457,7 @@ class TimelineWindow(ChildWindow):
                 brush=(110, 110, 160, 55), pen=None))
 
         if st.frames:
-            # interval은 '화면이 떠 있던 구간'이라 같은 화면의 이미지들(등장 직후·
-            # 사라지기 직전)이 같은 값을 갖는다. 그대로 그리면 막대가 정확히
-            # 포개져 뒤의 것만 보이고 앞의 것은 클릭도 안 된다 — 표시에 한해
-            # 구간을 이미지 수만큼 나눠 나란히 놓는다(데이터는 건드리지 않는다).
+            # 同画面的首尾图片共享 interval，显示时等分并排以免互相覆盖；不改变原数据。
             share: dict[tuple, list[int]] = {}
             for i, f in enumerate(st.frames):
                 share.setdefault(tuple(f["interval"]), []).append(i)
@@ -537,13 +510,7 @@ class TimelineWindow(ChildWindow):
         self._update_legend()
 
     def _shade_unanalyzed(self, st, duration: float) -> None:
-        """분석하지 않은 구간을 덮는다. 빈 구간이 "검출된 게 없음"인지 "애초에
-        안 봤음"인지 구분이 안 되면 부분 분석 결과를 읽을 수 없다.
-
-        곡선·STT는 영상 전체분(루트 산출물)이라 구간 밖에도 그려진다 — 음영이
-        그 **위**에 와야 덮이는 의미가 산다. 밑에 깔면 구간 밖도 분석된 것처럼
-        보인다. 반대로 재생 헤드와 GT 플래그는 어디서든 조작해야 하므로
-        이 뒤에 얹어 음영 위에 남긴다."""
+        """阴影覆盖未分析区间，区别于已分析但无检测。放在全视频信号/STT 之上，播放头与人工标记之下，保留全局操作能力。"""
         lo, hi = (st.window if st.window else [0.0, duration])
         gaps = [(a, b) for a, b in ((0.0, lo), (hi, duration))
                 if b - a > duration * 1e-4]
@@ -554,11 +521,7 @@ class TimelineWindow(ChildWindow):
             y0=Y_RANGE[0], y1=Y_RANGE[1], brush=(20, 20, 20, 190), pen=None))
 
     def _plot_diff(self, st) -> None:
-        """anchor diff·순간 변화율·컷 면적을 각자의 레인에 기준선과 함께 쌓는다.
-
-        겹쳐 그리면 안 되는 이유: 세 곡선의 읽는 방향이 다르다. 전환 시작은
-        `anchor diff > 임계` **또는** `컷 면적 > 임계`(둘 다 넘겨야 하는 쪽),
-        트리거는 `순간변화율 ≤ 임계`(내려가야 하는 쪽)다."""
+        """三种信号分轨显示及各自阈值：锚点差异或切换面积超过阈值表示变化，瞬时变化率下降表示稳定，不能重叠绘制混淆方向。"""
         s = st.series
         times = s["times"]
         ath, rth, cth = (s["anchor_threshold"], s["rate_threshold"],
@@ -578,7 +541,7 @@ class TimelineWindow(ChildWindow):
                 pos=lo + (hi - lo) / full, angle=0,
                 pen=pg.mkPen("#f55", style=Qt.PenStyle.DashLine),
                 label=label,
-                # 기본 앵커는 가운데 정렬이라 왼쪽 끝에 두면 절반이 잘린다
+                # 默认居中锚点会在左边界裁掉一半标签，需调整。
                 labelOpts={"position": 0.004, "color": "#f88", "movable": False,
                            "fill": (24, 24, 24, 200), "anchors": [(0, 1), (0, 1)]}))
 
@@ -598,7 +561,7 @@ class TimelineWindow(ChildWindow):
         self._rejected_item.setVisible(show)
         self._update_legend()
 
-    # ---------- 판독 ----------
+    # 读数。
 
     def _on_hover(self, scene_pos) -> None:
         vb = self._pw.getViewBox()
@@ -636,36 +599,28 @@ class TimelineWindow(ChildWindow):
                 area_mark="↑" if area > st.series["cut_area_threshold"] else ""))
         self._readout.setText(" &nbsp;|&nbsp; ".join(parts))
 
-    # ---------- 동기 ----------
+    # 同步。
 
     def _on_pos(self, t: float) -> None:
         if not self._dragging:
-            # blockSignals를 걸면 안 된다 — 커서에 붙은 시각 라벨이 setPos가 내는
-            # sigPositionChanged로만 갱신되므로, 막으면 드래그로 옮길 때 말고는
-            # 라벨이 0.00s에 얼어붙는다. 우리가 받는 시그널(sigDragged /
-            # sigPositionChangeFinished)은 setPos가 내지 않으므로 되먹임도 없다.
+            # 不能阻止 setPos 的位置变化信号，否则时间标签冻结。监听的拖动信号不会由 setPos 发出，因此不存在反馈环。
             self._playhead.setPos(t)
             self._follow(t)
 
     def _follow(self, t: float) -> None:
-        """커서가 보이는 범위를 벗어나면 재중심.
-
-        항상 중앙에 고정하면 재생 내내 화면이 흘러 눈이 피로하다. 반대로 아예
-        따라가지 않으면 확대 상태에서 점프했을 때 커서를 화면에서 잃는다
-        (마크를 확대해 보려는 것이 애초 목적인데 점프한 순간 사라진다)."""
+        """播放光标离开可见范围时才重新居中，避免持续平移疲劳，也避免放大后跳转丢失光标。"""
         vb = self._pw.getViewBox()
         (x0, x1), _ = vb.viewRange()
         span = x1 - x0
         if span >= self.session.store.duration * 0.999:
-            return  # 전체 보기 — 따라갈 것이 없다
+            return  # 全视频视图无需跟随。
         margin = span * 0.05
         if x0 + margin <= t <= x1 - margin:
             return
         self.set_zoom(self._zoom_now(), center=t)
 
     def _snap(self, t: float) -> float:
-        """가까운 마크에 달라붙는다 — 허용오차는 화면 픽셀 기준이라 배율과 무관하게
-        '눈에 보이는 만큼'이다. 대상은 범례에서 켜 둔 종류(순회 대상과 동일)."""
+        """按屏幕像素容差吸附最近启用标记，与遍历过滤器一致，缩放后视觉距离保持。"""
         try:
             tol = float(self._pw.getViewBox().viewPixelSize()[0]) * SNAP_PIXELS
         except Exception:
@@ -682,7 +637,7 @@ class TimelineWindow(ChildWindow):
         self._readout.setText(tr("timeline.jumped", description=description))
 
     def scrub_drag(self, ev, t: float) -> None:
-        """뷰박스 위 좌드래그 = 재생 위치 실시간 이동."""
+        """视图上左键拖动实时改变播放位置。"""
         e = self.session.engine
         if ev.isStart():
             e.begin_scrub()
@@ -708,12 +663,11 @@ class TimelineWindow(ChildWindow):
         if not 0 <= t <= self.session.store.duration:
             return
         if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            # 찍은 자리에서 바로 지울 수 있어야 한다 — 화면 폭에 비례한 허용오차로
-            # 잡아야 확대 배율과 무관하게 "눈에 보이는 ▼"를 집을 수 있다
+            # 在原位置可删除标记，容差按屏幕宽度换算，保证不同缩放下都能点中可见标记。
             (x0, x1), _ = self._pw.getViewBox().viewRange()
             i = self.session.flags.index_at(t, within=max((x1 - x0) * 0.01, 0.2))
             if i is not None:
                 self.session.flags.remove(i)
             return
-        # 눈대중 좌표가 아니라 가까운 마크로 — 드래그로 조준하던 수고를 없앤다
+        # 吸附最近标记，避免手动估计时间坐标。
         self.session.engine.seek(self._snap(t))

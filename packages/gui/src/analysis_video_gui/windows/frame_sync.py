@@ -1,9 +1,4 @@
-"""프레임 싱크 창 — 재생 위치가 속한 구간의 추출 이미지 + 메타데이터 자동 표시.
-
-Apple Music 가사 싱크의 프레임판: 영상을 넘길 때마다 "이 구간을 대표하는
-추출 이미지"와 그 근거(sources·reasons·트리거 대사)가 알아서 따라온다.
-플레이어 창의 '지금 화면'과 나란히 두고 비교하는 것이 검토의 핵심 루프.
-"""
+"""帧同步窗口自动显示当前位置所属画面的抽帧、依据和对白，供与播放器当前帧并排核对。"""
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -19,7 +14,7 @@ class FrameSyncWindow(ChildWindow):
     def __init__(self, session: Session):
         super().__init__(session)
         self.resize(560, 640)
-        self._idx: int | None = -1  # -1 = 미초기화 (None과 구분)
+        self._idx: int | None = -1  # -1 表示尚未初始化，区别于 None。
         self._pixmaps: dict[str, QPixmap] = {}
         self._current_pm: QPixmap | None = None
 
@@ -49,10 +44,10 @@ class FrameSyncWindow(ChildWindow):
         self._refresh()
 
     def retranslate(self) -> None:
-        """표시 내용이 전부 _render()가 조립하는 문장이라 다시 그리면 끝난다."""
+        """显示内容由 _render 组装，重新渲染即可翻译。"""
         self._refresh()
 
-    # ---------- 갱신 ----------
+    # 更新。
 
     def _on_pos(self, t: float) -> None:
         idx = self.session.store.frame_index_at(t)
@@ -79,7 +74,7 @@ class FrameSyncWindow(ChildWindow):
         st = self.session.store
         if self._idx is None or not st.frames:
             self._current_pm = None
-            self._image.clear()  # setText 뒤 setPixmap()은 문구를 지운다 — 순서 주의
+            self._image.clear()  # setPixmap 会清除 setText 的文字，注意调用顺序。
             self._image.setText(tr("fsync.no_frame"))
             self._meta.setText("")
             return
@@ -107,8 +102,7 @@ class FrameSyncWindow(ChildWindow):
             if rej:
                 parts.append(tr("fsync.rejected_head"))
                 for r in rej:
-                    # reject_reason은 파이프라인이 조립한 진단 코드(`blank(<=0.002)`)라
-                    # 번역하려면 GUI가 그 문자열 형식을 파싱해야 한다 — 원문 그대로 둔다
+                    # reject_reason 是核心动态诊断代码，原样显示，避免 GUI 解析耦合。
                     parts.append(tr(
                         "fsync.rejected_item", time=r["time"],
                         reason=r["reject_reason"],

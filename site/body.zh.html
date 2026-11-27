@@ -1,0 +1,203 @@
+<section class="hero">
+  <h1>analysis-video</h1>
+  <p class="tagline">将视频变为 AI 可读的上下文。</p>
+  <p class="lede">把教学、录屏和幻灯片视频转为一个 Markdown 文件，<strong>按画面对齐关键帧、时间与对白</strong>。命令行工具在本机运行。</p>
+  <div class="cmd">
+    <code>uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4</code>
+    <button class="copy" type="button" data-done="已复制">复制</button>
+  </div>
+  <div class="cta">
+    <a class="btn btn-primary" href="https://github.com/Weydon-Ding/analysis-video" target="_blank" rel="noopener">GitHub&nbsp;→</a>
+    <a class="btn" href="https://pypi.org/project/analysis-video/" target="_blank" rel="noopener">PyPI&nbsp;→</a>
+  </div>
+  <ul class="facts"><li>无需 API 密钥</li><li>不上传视频</li><li>无需单独安装 ffmpeg</li><li>Python 3.11–3.14</li><li>MIT</li></ul>
+</section>
+
+<section id="why">
+  <p class="kicker">问题</p><h2>字幕只保留视频的一部分</h2>
+  <p class="sub">仅凭字幕分析教学视频，留下的是讲过的话，画面上的文字、图解、代码和演示则会丢失。</p>
+  <p>幻灯片可能在屏幕上展示<strong>结论</strong>，同时用语音解释<strong>依据</strong>。字幕能保留专有名词和数字，因此本工具优先使用可用字幕。但字幕没有说明<em>哪句话属于哪张幻灯片</em>；只有图片又缺少解释。需要同时保留两者并对齐。</p>
+  <p><code>analysis-video</code> 根据<strong>画面变化</strong>而非固定间隔提取帧，将画面、持续区间与同期对白写成 Markdown，可搜索、索引、版本管理或交给模型读取。</p>
+</section>
+
+<section id="output">
+  <p class="kicker">输出</p><h2>一个 Markdown，按画面组织</h2>
+  <pre><code>## 63.13-87.73s
+![](read/scene_020_t0063.13.jpg)
+![](read/scene_021_t0087.70.jpg)
+当 N1 无限增大时，BN 的值也会无限增大……</code></pre>
+  <figure>
+    <img src="{{base}}/media/context-example.png" width="1440" height="1126" loading="lazy" decoding="async" alt="context.md 片段及其引用的两张关键帧：空白板书与完成后的同一块黑板。">
+    <figcaption>示例中的黑板逐行填满，因此同时保留<strong>初始和完成状态</strong>。只检测硬切换可能仅留下尚未写完的画面。</figcaption>
+  </figure>
+  <p>每项对应一个画面，或同一句话跨越的多个画面。同画面有两张图时，分别表示开始与结束状态。<strong>每句对白只分配一次，不因图片淘汰而丢失。</strong></p>
+  <p>图片链接指向缩小的<strong>读取副本</strong>，原图仍以原分辨率保存在 <code>frames/</code>。原项目样本中，副本的估算 token 约为原图的 1/4.17。<code>context.md</code> 开头列出数量和预算，模型可在打开图片前决定读取范围；实际成本取决于模型规则。</p>
+</section>
+
+<section id="workflow">
+  <p class="kicker">AI 工作流程</p><h2>智能体执行，你提出问题</h2>
+  <p class="sub">智能体调用工具、读取材料，并结合<strong>画面内容</strong>回答问题。</p>
+  <h3>有什么区别</h3>
+  <div class="scroll-x"><table>
+    <thead><tr><th></th><th>只有字幕</th><th>使用 analysis-video</th></tr></thead>
+    <tbody>
+      <tr><td>收到的材料</td><td>“如你所见，<strong>这里</strong>得到归一化的值。”</td><td><code>## 63.13-87.73s</code><br>初始板书、完成板书，以及同一段对白</td></tr>
+      <tr><td>可回答的内容</td><td>讲过的话，但不知道“这里”指什么</td><td>所指公式，以及它逐步写出的时间过程</td></tr>
+    </tbody>
+  </table></div>
+  <p>教学讲解常用“这个”“这里”“这一项”等指代。字幕保留指代词，画面提供它所指的对象。</p>
+  <h3>完整流程</h3>
+  <figure><img src="{{base}}/media/loop-zh.svg" width="900" height="638" loading="lazy" decoding="async" alt="用户请求、智能体运行 analyze、工具返回 context 和预算、智能体阅读撰写，再通过 review 保存。"></figure>
+  <p><strong>阅读、判断和撰写</strong>由外部智能体完成。工具本身不调用 LLM，其余步骤负责媒体处理与文件读写。</p>
+  <p>命令返回统一的 <code>next</code> 对象，指明继续执行、读取或完成，并提前提供如 <code>{"images": 6, "image_tokens": 2652}</code> 的读取预算。</p>
+  <h3>可以这样提问</h3>
+  <div class="scroll-x"><table>
+    <thead><tr><th>请求</th><th>智能体操作</th><th>结果</th></tr></thead>
+    <tbody>
+      <tr><td>总结 lecture.mp4，包括幻灯片</td><td>analyze → 读取 context → 整理</td><td>引用画面与时间的摘要</td></tr>
+      <tr><td>提取 tutorial.mp4 中的代码</td><td>选择相关画面读取</td><td>代码与出现时间</td></tr>
+      <tr><td>standup.mp4 决定了什么</td><td>完成同一分析流程</td><td>决定及当时屏幕内容</td></tr>
+      <tr><td>让整个课程目录可搜索</td><td>逐个视频 analyze</td><td>保留图片链接的 Markdown</td></tr>
+      <tr><td>只分析 2~5 分钟及 15~20 分钟</td><td><code>--range 120-300 --range 900-1200</code></td><td>两个独立分析单位，不合并</td></tr>
+    </tbody>
+  </table></div>
+  <h3>报告会保留</h3>
+  <p>分析报告写入分析目录的 <code>reviews/&lt;单位&gt;.md</code>，并记录所读 <code>context.md</code> 的 SHA-256。后续可复用报告；上下文改变时标为 <strong>stale</strong>，要求重新审阅。所有单位都有有效报告后，<code>next.do</code> 才变成 <code>done</code>。</p>
+  <h3>实际示例</h3>
+  <p><a href="https://github.com/Weydon-Ding/analysis-video/blob/main/docs/media/demo-pipeline.mp4.full.review.md" target="_blank" rel="noopener">查看智能体对 41 秒演示的分析报告&nbsp;→</a>。工具生成头部，智能体撰写正文。示例语音提到两种检测信号，幻灯片却显示三种，说明只读对白可能遗漏信息。可用 <code>analysis-video analyze docs/media/demo-pipeline.mp4</code> 复现。</p>
+</section>
+
+<section id="install">
+  <p class="kicker">安装</p><h2>三种安装方式，无需单独安装 ffmpeg</h2>
+  <p class="sub">PyAV wheel 随附解码库。以下命令直接从本仓库安装。</p>
+  <div class="cmd"><code>uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4</code><button class="copy" type="button" data-done="已复制">复制</button></div>
+  <div class="cmd"><code>uv tool install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"</code><button class="copy" type="button" data-done="已复制">复制</button></div>
+  <div class="cmd"><code>pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"</code><button class="copy" type="button" data-done="已复制">复制</button></div>
+  <h3>需要语音识别吗？</h3>
+  <p>基本安装不包含 Whisper 后端。有可用旁挂字幕或内置文本字幕时直接读取，不加载或下载模型。</p>
+  <div class="scroll-x"><table><thead><tr><th>视频情况</th><th>需要安装</th></tr></thead><tbody>
+    <tr><td>有可用旁挂字幕或内置文本轨</td><td>基本安装</td></tr>
+    <tr><td>通过 --transcript FILE 指定字幕</td><td>基本安装</td></tr>
+    <tr><td>无可用字幕且需要语音识别</td><td>将安装命令中的包名改为 analysis-video[stt]</td></tr>
+  </tbody></table></div>
+  <p><code>doctor</code> 会报告可选能力缺失并正常退出；只有实际需要未安装的后端时才返回退出码 <strong>4</strong>，并在 <code>error.hint</code> 提供安装方法。</p>
+</section>
+
+<section id="agent">
+  <p class="kicker">智能体配置</p><h2>安装流程指引</h2>
+  <p class="sub">安装工具后，用以下命令创建智能体指引。</p>
+  <div class="cmd"><code>analysis-video install-skill</code><button class="copy" type="button" data-done="已复制">复制</button></div>
+  <p>默认在 <code>~/.claude/skills/analysis-video/</code> 写入短 Skill：先运行 <code>agent-guide</code>，按 <code>next</code> 继续直到完成，不停在材料生成阶段。无需常驻 MCP 服务。也可写入支持规则文件的环境：</p>
+  <div class="cmd"><code>analysis-video install-skill --agents-file AGENTS.md</code><button class="copy" type="button" data-done="已复制">复制</button></div>
+  <p>重装替换标记区块，不重复追加。<code>agent-guide</code> 按实际代码常量生成参数说明，避免安装快照保存过期默认值。</p>
+</section>
+
+<section id="usage">
+  <p class="kicker">用法</p><h2>分析、阅读、保存</h2>
+  <pre><code># 1：按顺序分析，各阶段可续跑
+analysis-video analyze lecture.mp4
+# → lecture.mp4.analysis/runs/full/context.md
+
+# 2：智能体读取上下文后，将分析正文从 stdin 提交
+analysis-video review lecture.mp4 --write -
+
+# 3：清理可重建的原图等产物
+analysis-video clean lecture.mp4 --level images
+
+# 分别分析两个区间
+analysis-video analyze lecture.mp4 --range 120-300 --range 900-1200
+
+# 按需补充截图及理由
+analysis-video frame lecture.mp4 --at 421.8 --reason "需要核对这一刻的公式"</code></pre>
+  <p>面向智能体的接口：每次 stdout 一个 JSON，日志写 stderr，路径绝对化，阶段可恢复。退出码 <code>0</code> 为成功，<code>2</code> 为输入错误，<code>3</code> 为阶段顺序错误，<code>4</code> 为当前所需依赖缺失；统一 <code>next</code> 指引下一步。</p>
+</section>
+
+<section id="how">
+  <p class="kicker">工作原理</p><h2>五个阶段，不调用 LLM</h2>
+  <figure><img src="{{base}}/media/pipeline-zh.svg" width="980" height="268" loading="lazy" decoding="async" alt="split 拆分资源，transcribe 获取对白，frames 检测并提取，context 对齐，review 保存智能体报告。"></figure>
+  <p>字幕按原文读取，Whisper 负责可选语音识别，抽帧使用图像运算。工具准备可读材料，语义理解交给外部智能体，<code>review</code> 保存其结论。</p>
+  <figure>
+    <img src="{{base}}/media/gui-timeline.png" width="1400" height="760" loading="lazy" decoding="async" alt="可选 GUI 的三条检测信号及各自阈值，展示幻灯片切换和逐步板书变化。">
+    <figcaption>尖峰可表示幻灯片切换，缓慢上升可表示板书逐步填满；三种信号互补。</figcaption>
+  </figure>
+  <h3>对白从哪里来</h3>
+  <p>先使用显式 <code>--transcript FILE</code>，再统一按语言优先排列 SRT/VTT/SMI 旁挂字幕和内置文本轨，最后回退 Whisper。自动候选会检查句数、覆盖率、时间越界和滚动累积特征；不合格则继续下一候选。显式文件的质量问题保留为备注，空文件仍拒绝。每次拒绝和回退原因写入 <code>transcript.json</code>。<strong>不翻译原文</strong>，语言不匹配时报告事实。</p>
+</section>
+
+<section id="verify">
+  <p class="kicker">验证检测结果</p><h2>怎样判断保留了正确画面</h2>
+  <p class="sub">检测器不能自行定义用户需要什么。可选 GUI 用人工标记评价检测，辅助调参。</p>
+  <figure>
+    <img src="{{base}}/media/gui-workbench.png" width="1400" height="1284" loading="lazy" decoding="async" alt="播放器、图库、帧同步、对白同步、对比报告、控制中心和时间线七个独立窗口。">
+    <figcaption>独立窗口可分布在不同显示器。控制中心管理来源、分析单位与窗口。没有人工真值时指标显示横线，不将缺少依据误报为 0%。</figcaption>
+  </figure>
+  <h3>标记必须提取的时刻</h3>
+  <p>按 <strong>F</strong> 在 <code>user_flags.json</code> 添加真值。对比报告在指定容差内匹配检测帧：</p>
+  <div class="scroll-x"><table><thead><tr><th>指标</th><th>含义</th></tr></thead><tbody>
+    <tr><td>召回率 recall</td><td>人工需要的画面中，检测找到的比例，反映漏检</td></tr>
+    <tr><td>精确率 precision</td><td>检测结果中，靠近人工标记的比例，反映冗余</td></tr>
+  </tbody></table></div>
+  <p>默认容差为两秒，点击报告行可跳到对应标记。导出 <code>compare.json</code> 后可比较不同阈值的效果。</p>
+  <h3>跟随 CLI 更新</h3>
+  <p>窗口监听分析文件及目录；CLI 重算后自动刷新。重建期间可能短暂为空，读取遇到正在写入的文件时等待下次事件。首次尚无分析单位时打开 GUI，首次生成结果后可能需要重新打开。</p>
+  <p>核心对状态、元数据、转录和上下文使用临时文件加原子替换，降低中断造成半写文件的风险。GUI 仍处理读写交错，不依赖所有产物均原子更新。</p>
+  <p class="sub">GUI 是独立版本的 <code>analysis-video-gui</code> 包；只使用 CLI 不必安装 Qt。</p>
+</section>
+
+<section id="compare">
+  <p class="kicker">比较</p><h2>不同方式保留的材料</h2>
+  <div class="scroll-x"><table><thead><tr><th>方式</th><th>结果特点</th></tr></thead><tbody>
+    <tr><td>仅字幕</td><td>保留对白，缺少幻灯片、代码、图解与板书</td></tr>
+    <tr><td>模型的图片接口</td><td>需先提取图片并组织时间与对白</td></tr>
+    <tr><td>交互式录屏工具</td><td>可记录截图、操作事件与解说，适用范围取决于工具</td></tr>
+    <tr><td>原生视频输入</td><td>由服务处理视频，取样与费用取决于模型配置</td></tr>
+    <tr><td>固定间隔抽帧</td><td>静态视频可能产生大量重复图片，仍需对齐对白</td></tr>
+    <tr><td>人工选时间点</td><td>需要先观看视频</td></tr>
+    <tr class="highlight"><td><strong>analysis-video</strong></td><td><strong>按画面变化提取并对齐时间、对白，保存为 Markdown</strong></td></tr>
+  </tbody></table></div>
+</section>
+
+<section id="tradeoffs">
+  <p class="kicker">优势与限制</p><h2>适合什么，不适合什么</h2>
+  <div class="cols">
+    <div class="card card-good"><h3>优势</h3><ul>
+      <li><strong>本地处理。</strong>不上传视频，无需 API 密钥；首次语音识别可能需下载权重。</li>
+      <li><strong>无需独立 ffmpeg。</strong>PyAV wheel 提供解码库。</li>
+      <li><strong>按变化取样。</strong>捕捉切换及渐进画面变化。</li>
+      <li><strong>读取预算。</strong>缩小副本与成本估算帮助规划上下文。</li>
+      <li><strong>可恢复。</strong>中断后可继续已完成阶段。</li>
+      <li><strong>智能体接口。</strong>JSON、退出码、绝对路径及 next 指引。</li>
+    </ul></div>
+    <div class="card card-limit"><h3>限制</h3><ul>
+      <li><strong>主要面向相对静态画面。</strong>适合教学、录屏、幻灯片、代码和板书，持续运动视频可能产生过多候选。</li>
+      <li><strong>磁盘成本。</strong>原项目样本的分析目录约为源视频的 1.9~2.8 倍，约每分钟 4.48MB；实际取决于素材和参数。</li>
+      <li><strong>依赖体积。</strong>原 Apple Silicon 样本基本安装下载约 108MB、占盘约 308MB；加入 STT 后约 326MB、1,180MB，含上游引入的 torch，模型权重另计。</li>
+      <li><strong>平台限制。</strong>原支持范围中 Windows ARM64 缺 OpenCV wheel；CUDA 依赖解析通过不等于实际硬件验证。</li>
+      <li><strong>不翻译或总结。</strong>语义分析由读取材料的智能体完成。</li>
+      <li><strong>数据模式。</strong>不兼容的旧分析格式会明确拒绝；本次保留旧报告和安装标记的兼容读取。</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="faq">
+  <p class="kicker">常见问题</p><h2>问答</h2>
+  <details><summary>视频会被上传吗？</summary><p>不会。解码、检测与转录在本地进行，首次使用 Whisper 可能下载模型。已有可用字幕时无需模型网络访问。</p></details>
+  <details><summary>已有字幕摘要还缺什么？</summary><p>可能缺少画面中的代码、图解、板书和公式。本工具把对白与对应画面关联，方便智能体一起读取。</p></details>
+  <details><summary>模型已支持视频输入，为什么还需要它？</summary><p>可以复用本地解析材料、减少静态画面的重复取样，并将结果交给不同模型。Markdown 可搜索、索引和版本管理；本地文件读取本身不产生 API 费用，交给模型推理仍有相应成本。</p></details>
+  <details><summary>已有字幕还会运行 Whisper 吗？</summary><p>可用字幕优先。显式指定、旁挂文件和内置文本轨均可使用；自动候选被拒且没有其他可用来源时才回退语音识别。</p></details>
+  <details><summary>需要安装 ffmpeg 吗？</summary><p>无需额外安装命令行程序，PyAV wheel 自带相关解码库。</p></details>
+  <details><summary>安装占多少空间？</summary><p>依赖平台、版本和 extra。原 Apple Silicon 测量基本安装约下载 108MB、占盘 308MB，STT 安装约下载 326MB、占盘 1,180MB；Whisper 权重另行下载。Linux 不使用 MLX/torch 的组合可能更小。</p></details>
+  <details><summary>产物占多少磁盘？</summary><p>原样本约每分钟 4.48MB，实际随视频变化。clean 可先报告可回收空间；报告、转录、上下文引用的读取副本和用户按需提取的帧受保护。</p></details>
+  <details><summary>有 MCP 服务器吗？</summary><p>没有。CLI 已提供结构化 JSON、退出码和下一步指引，install-skill 提供智能体发现入口，无需常驻服务。</p></details>
+  <details><summary>支持哪些视频格式？</summary><p>支持 PyAV/FFmpeg 可解码的格式，如 MP4、MOV、MKV、WebM；具体取决于安装包的解码能力。</p></details>
+  <details><summary>适合持续运动的视频吗？</summary><p>主要针对相对静态教学内容。舞蹈、电影等持续运动素材通常需要不同的取样和分析策略。</p></details>
+</section>
+
+<section id="get">
+  <h2>获取工具</h2>
+  <div class="cta">
+    <a class="btn btn-primary" href="https://github.com/Weydon-Ding/analysis-video" target="_blank" rel="noopener">在 GitHub 查看源码&nbsp;→</a>
+    <a class="btn" href="https://pypi.org/project/analysis-video/" target="_blank" rel="noopener">查看 PyPI 项目&nbsp;→</a>
+  </div>
+  <p class="sub">MIT 许可证。macOS、Linux、Windows x64；Python 3.11–3.14，具体组合见安装说明。</p>
+</section>

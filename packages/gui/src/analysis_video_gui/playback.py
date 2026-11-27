@@ -1,24 +1,8 @@
-"""M0 재생 코어 — PyAV 디코드 + sounddevice 오디오 + 자작 클록/동기.
+"""播放核心：PyAV 解码、sounddevice 音频及自有同步时钟。
 
-QtMultimedia 동봉 FFmpeg가 AV1을 디코드하지 못함이 스파이크로 실증되어(0프레임),
-분석 파이프라인과 동일한 PyAV 경로로 재생한다.
+视频线程输出 PTS/QImage 队列，音频线程填充环形缓冲，GUI 定时器展示。正常倍速且音频可用时以实际播放样本数为主时钟，欠载则画面等待；其他情况使用单调时钟乘速度。
 
-구조
-  VideoDecodeThread ─┐ (pts, QImage) 큐
-                     ├─► Presenter(QTimer, GUI 스레드) ─ frameReady/positionChanged
-  AudioDecodeThread ─┘ 링버퍼 → sounddevice 콜백
-
-클록 규칙
-  · 배속 1.0 + 비음소거 + 오디오 가용: 실제 재생된 샘플 수가 마스터(립싱크 보장,
-    버퍼가 비면 클록이 멈춰 영상도 함께 기다림 — 자가 버퍼링)
-  · 그 외(배속≠1.0, 음소거, 무음 영상): 단조 벽시계 × 배속
-시킹/스텝
-  · seek 세대(generation) 카운터로 디코더에 통지 — 구세대 프레임은 큐에서 폐기
-  · 일시정지 중 seek/스텝은 prime 모드로 목표 pts 이상 첫 프레임 1장만 표시
-스크럽(드래그 중 실시간 미리보기)
-  · 위치 시그널은 마우스를 따라 즉시, 영상은 요청 병합(미해결 요청 1건)으로
-    디코더가 소화하는 만큼만 — 요청이 밀려 화면이 멎는 일이 없다
-"""
+seek 用世代编号丢弃旧帧；暂停 seek/单步只显示目标后的首帧。拖动时位置立即跟随鼠标，解码请求合并为至多一个未完成请求，避免连续 seek 使画面停滞。"""
 import queue
 import threading
 import time as _time
@@ -39,7 +23,7 @@ class _VideoDecodeThread(threading.Thread):
         self.path = path
         self.out_q = out_q
         self.stop_flag = False
-        self.gen = 0                # seek 세대 — 바뀌면 디코더가 seek 후 새로 시작
+        self.gen = 0                # seek 世代变化后重新定位并解码。
         self.seek_target = 0.0
         self._lock = threading.Lock()
 
@@ -65,7 +49,7 @@ class _VideoDecodeThread(threading.Thread):
                     try:
                         container.seek(max(int(target / stream.time_base), 0), stream=stream)
                     except av.FFmpegError:
-                        # seek 불가 스트림 — 처음부터 다시 열어 순차 진행
+                        # 不能 seek 时重新打开，从头顺序解码。
                         container.close()
                         container = av.open(str(self.path))
                         stream = container.streams.video[0]
@@ -77,7 +61,7 @@ class _VideoDecodeThread(threading.Thread):
             try:
                 frame = next(it)
             except (StopIteration, av.error.EOFError):
-                _time.sleep(0.03)  # EOF — seek 요청 대기
+                _time.sleep(0.03)  # 到达 EOF，等待 seek 请求。
                 continue
             except av.error.FFmpegError:
                 continue
@@ -85,7 +69,7 @@ class _VideoDecodeThread(threading.Thread):
                 continue
             if skip_until is not None:
                 if frame.time < skip_until - 0.6 / fps:
-                    continue  # 키프레임→목표 사이 프레임은 큐에 넣지 않고 버림
+                    continue  # 丢弃关键帧到目标之间的帧，不入队。
                 skip_until = None
             arr = frame.to_ndarray(format="rgb24")
             h, w, _ = arr.shape
@@ -94,7 +78,7 @@ class _VideoDecodeThread(threading.Thread):
             while not self.stop_flag:
                 with self._lock:
                     if local_gen != self.gen:
-                        break  # seek 발생 — 이 프레임 폐기
+                        break  # 发生新 seek，丢弃当前帧。
                 try:
                     self.out_q.put(entry, timeout=0.1)
                     break
@@ -104,7 +88,7 @@ class _VideoDecodeThread(threading.Thread):
 
 
 class _AudioDecodeThread(threading.Thread):
-    """원본의 오디오 스트림을 float32 mono 48kHz로 디코드해 링버퍼를 채운다."""
+    """将原音轨解码为 float32 单声道 48kHz，填充环形缓冲。"""
 
     def __init__(self, path: Path, ring: "_AudioRing"):
         super().__init__(daemon=True)
@@ -125,7 +109,7 @@ class _AudioDecodeThread(threading.Thread):
         stream = container.streams.audio[0]
         resampler = av.AudioResampler(format="flt", layout="mono", rate=AUDIO_RATE)
         local_gen = -1
-        push_gen = -1   # 링이 발급한 push 세대 — 링 reset이 이보다 새로우면 push 폐기됨
+        push_gen = -1   # 使用缓冲 reset 返回的世代；过期 push 会被丢弃。
         it = None
         self.eof = False
 
@@ -152,14 +136,14 @@ class _AudioDecodeThread(threading.Thread):
             try:
                 frame = next(it)
             except (StopIteration, av.error.EOFError):
-                self.eof = True  # 진짜 스트림 종점 — 엔진이 벽시계로 폴백할 신호
+                self.eof = True  # 真实音轨结束，通知引擎回退单调时钟。
                 _time.sleep(0.05)
                 continue
             except av.error.FFmpegError:
                 continue
             for rf in resampler.resample(frame):
                 pcm = rf.to_ndarray().reshape(-1).astype(np.float32)
-                # seek 직후 목표 이전 샘플은 잘라낸다 (키프레임 롤백 구간)
+                # seek 后裁掉目标前的样本，处理关键帧回退区间。
                 if rf.time is not None and rf.time < self.ring.anchor_pts - 0.001:
                     cut = int((self.ring.anchor_pts - rf.time) * AUDIO_RATE)
                     if cut >= len(pcm):
@@ -170,20 +154,16 @@ class _AudioDecodeThread(threading.Thread):
 
 
 class _AudioRing:
-    """디코더가 push, sounddevice 콜백이 pull. played 샘플 수가 곧 오디오 클록.
-
-    세대 규약: reset()만이 세대를 발급한다. 디코드 스레드는 자신이 수행한
-    reset이 돌려준 세대로만 push하고, 그 사이 다른 주체(GUI의 _anchor_clock)가
-    reset했다면 세대가 앞서 있으므로 구 위치에서 디코드된 스테일 PCM은 버려진다."""
+    """解码线程 push、音频回调 pull，实际播放样本数构成音频时钟。仅 reset 分配世代；若 GUI 已再次 reset，旧位置解码出的 PCM 必须丢弃。"""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.chunks: list[np.ndarray] = []
-        self.offset = 0          # chunks[0] 안의 소비 위치
-        self.played = 0          # 실제로 출력된 샘플 수 (클록의 원천)
-        self.anchor_pts = 0.0    # played=0 시점의 미디어 시각
-        self.gen = 0             # 현재 유효 세대 — reset이 발급
-        self.active = False      # 오디오가 클록 마스터인가
+        self.offset = 0          # 首个数据块中的消费位置。
+        self.played = 0          # 实际输出样本数，作为时钟依据。
+        self.anchor_pts = 0.0    # played=0 对应的媒体时间。
+        self.gen = 0             # reset 分配的当前有效世代。
+        self.active = False      # 音频是否为主时钟。
 
     def reset(self, anchor_pts: float) -> int:
         with self.lock:
@@ -197,7 +177,7 @@ class _AudioRing:
     def push(self, gen: int, pcm: np.ndarray) -> None:
         with self.lock:
             if gen != self.gen:
-                return  # reset 이후 구세대 데이터 — 폐기
+                return  # reset 后丢弃旧世代数据。
             self.chunks.append(pcm)
 
     def buffered_seconds(self) -> float:
@@ -227,13 +207,13 @@ class _AudioRing:
                     self.offset = 0
             if filled < n:
                 outdata[filled:, 0] = 0.0
-            self.played += filled  # 실제 출력분만 클록 전진 — 언더런 시 클록 정지
+            self.played += filled  # 只有实际输出样本才推进时钟，欠载时停止。
 
 
 class PlayerEngine(QObject):
     positionChanged = Signal(float)
-    stateChanged = Signal(bool)          # playing 여부
-    frameReady = Signal(QImage, float)   # (프레임, pts)
+    stateChanged = Signal(bool)          # 播放状态。
+    frameReady = Signal(QImage, float)   # 帧与 PTS。
     rateChanged = Signal(float)
     mutedChanged = Signal(bool)
 
@@ -248,18 +228,18 @@ class PlayerEngine(QObject):
         self._playing = False
         self._rate = 1.0
         self._muted = False
-        self._pos = 0.0              # 일시정지 시각 / 클록 앵커
+        self._pos = 0.0              # 暂停时间或时钟锚点。
         self._wall_anchor = 0.0
-        self._prime = False          # 정지 중 seek/스텝 후 1장만 표시
+        self._prime = False          # 暂停 seek/单步后仅显示一帧。
         self._prime_target = 0.0
-        self._prime_deadline = 0.0   # 충족 불가능한 prime의 영구 대기 방지
-        self._pending: tuple | None = None  # 큐에서 꺼냈지만 아직 미래인 프레임 1장
+        self._prime_deadline = 0.0   # 避免无法满足的 prime 永久等待。
+        self._pending: tuple | None = None  # 已出队但尚未到播放时间的一帧。
 
         self._scrubbing = False
-        self._scrub_resume = False          # 드래그 종료 후 재생을 이어갈지
-        self._scrub_target = 0.0            # 마우스가 가리키는 최신 시각
-        self._scrub_served: float | None = None  # 디코더에 실제로 보낸 시각
-        self._scrub_inflight = False        # 응답 대기 중인 요청이 있는가
+        self._scrub_resume = False          # 拖动结束是否恢复播放。
+        self._scrub_target = 0.0            # 鼠标指向的最新时间。
+        self._scrub_served: float | None = None  # 实际送往解码器的时间。
+        self._scrub_inflight = False        # 是否仍有请求等待响应。
 
         self._q: queue.Queue = queue.Queue(maxsize=4)
         self._video = _VideoDecodeThread(video_path, self._q)
@@ -281,7 +261,7 @@ class PlayerEngine(QObject):
                 self._audio_thread.start()
                 self._audio_ok = True
             except Exception:
-                self._audio_ok = False  # 장치 없음 등 — 벽시계 폴백
+                self._audio_ok = False  # 无音频设备等情况回退单调时钟。
 
         self._timer = QTimer(self)
         self._timer.setInterval(15)
@@ -289,7 +269,7 @@ class PlayerEngine(QObject):
         self._timer.start()
         self.seek(0.0)
 
-    # ---------- 클록 ----------
+    # 时钟。
 
     def _audio_master(self) -> bool:
         return (self._audio_ok and self._playing
@@ -305,7 +285,7 @@ class PlayerEngine(QObject):
 
     @property
     def playing(self) -> bool:
-        # 스크럽 중에는 클록이 서 있어도 '드래그를 놓으면 재생'이 논리적 재생 상태다
+        # 拖动中虽暂停时钟，若释放后继续播放，逻辑状态仍为播放。
         return self._scrub_resume if self._scrubbing else self._playing
 
     @property
@@ -316,23 +296,21 @@ class PlayerEngine(QObject):
         if not self._playing:
             return self._pos
         if self._audio_master():
-            # 오디오 스트림 종점(EOF)에서 링이 마르면 벽시계로 이어간다 —
-            # 아니면 클록이 동결돼 '재생 중' 상태로 영구 정지한다 (리뷰 확정 결함)
+            # 音频 EOF 且缓冲耗尽后切换单调时钟，避免显示播放中却永久冻结。
             if getattr(self._audio_thread, "eof", False) \
                     and self._ring.buffered_seconds() <= 0.0:
                 return self._pos + (_time.perf_counter() - self._wall_anchor) * self._rate
             return self._ring.position()
         return self._pos + (_time.perf_counter() - self._wall_anchor) * self._rate
 
-    # ---------- 제어 API ----------
+    # 控制 API。
 
     def toggle(self) -> None:
         self.pause() if self.playing else self.play()
 
     def play(self) -> None:
         if self._scrubbing:
-            # 드래그 중 재생 지시는 '놓는 순간부터' 이행한다 — 지금 클록을 돌리면
-            # 마우스와 재생이 서로 위치를 다투게 된다
+            # 拖动中的播放请求在释放后执行，避免时钟与鼠标争夺位置。
             self._scrub_resume = True
             self.stateChanged.emit(True)
             return
@@ -341,7 +319,7 @@ class PlayerEngine(QObject):
         if self.duration and self._pos >= self.duration - 0.05:
             self.seek(0.0)
         self._playing = True
-        self._prime = False  # 정지 중 걸린 prime이 재생 경로를 기아시키지 않게 해제
+        self._prime = False  # 解除暂停时的 prime，避免饿死正常播放路径。
         self._anchor_clock(self._pos)
         self.stateChanged.emit(True)
 
@@ -356,7 +334,7 @@ class PlayerEngine(QObject):
         self.stateChanged.emit(False)
 
     def _halt(self) -> None:
-        """클록과 오디오만 세운다 — 상태 시그널 발신은 호출자가 결정한다."""
+        """仅暂停时钟和音频，是否发状态信号由调用方决定。"""
         self._pos = self.position()
         self._playing = False
         self._ring.active = False
@@ -378,11 +356,10 @@ class PlayerEngine(QObject):
     def seek_relative(self, dt: float) -> None:
         self.seek(self.position() + dt)
 
-    # ---------- 스크럽 ----------
+    # 拖动预览。
 
     def begin_scrub(self) -> None:
-        """드래그 시작. 재생 중이었다면 클록·오디오를 세우되 stateChanged는 내지
-        않는다 — 드래그는 일시적 조작이고, 재생 버튼이 깜빡이면 오히려 혼란스럽다."""
+        """开始拖动时暂停时钟和音频，不发 stateChanged，避免播放按钮闪烁。"""
         if self._scrubbing:
             return
         self._scrub_resume = self._playing
@@ -394,7 +371,7 @@ class PlayerEngine(QObject):
         self._scrub_inflight = False
 
     def scrub_to(self, t: float) -> None:
-        """드래그 위치 갱신 — 옵저버 창들은 즉시, 영상 프레임은 디코더 속도만큼."""
+        """拖动位置立即通知观察窗口，视频按解码器处理速度更新。"""
         if not self._scrubbing:
             self.begin_scrub()
         t = min(max(0.0, t), max(0.0, self.duration - 0.05))
@@ -404,7 +381,7 @@ class PlayerEngine(QObject):
         self._pump_scrub()
 
     def end_scrub(self) -> None:
-        """드래그 종료 — 최종 위치로 정식 시크(오디오 포함)하고 필요하면 재생 재개."""
+        """释放后对最终位置正式 seek（含音频），按需恢复播放。"""
         if not self._scrubbing:
             return
         self._scrubbing = False
@@ -416,12 +393,7 @@ class PlayerEngine(QObject):
             self.play()
 
     def _pump_scrub(self) -> None:
-        """요청 병합 — 디코더에 미해결 요청은 항상 한 건만 띄운다.
-
-        응답이 오면 그 사이 움직인 최신 목표로 다시 요청하므로, 프레임 솎아내기가
-        마우스 속도가 아니라 디코더 속도에 맞춰 자동으로 일어난다. 드래그 이벤트마다
-        seek을 걸면 매번 세대가 바뀌어 in-flight 프레임이 전량 폐기되고, 화면이
-        드래그를 놓을 때까지 한 장도 갱신되지 않는다."""
+        """合并请求，始终至多一个未响应 seek；完成后请求最新目标，使预览跟随解码速度，避免每个鼠标事件都换世代而丢掉所有在途帧。"""
         if not self._scrubbing or self._scrub_inflight:
             return
         if self._scrub_served is not None \
@@ -465,17 +437,16 @@ class PlayerEngine(QObject):
         self._video.stop_flag = True
         if self._audio_thread:
             self._audio_thread.stop_flag = True
-        self._drain_queue()  # put 대기 중인 디코드 스레드를 풀어준다
-        # 인터프리터 종료와 PyAV C 코드 실행이 겹치지 않게 정리를 기다린다
+        self._drain_queue()  # 释放等待 put 的解码线程。
+        # 等待线程清理，避免解释器退出与 PyAV C 代码执行重叠。
         self._video.join(timeout=2.0)
         if self._audio_thread:
             self._audio_thread.join(timeout=2.0)
 
-    # ---------- 내부 ----------
+    # 内部实现。
 
     def _arm_prime(self, target: float) -> None:
-        """정지 중 1장만 표시하는 prime 요청. 영상 끝에서 목표 이상 프레임이
-        존재하지 않을 수 있으므로 마감 시각을 둬 영구 대기를 막는다."""
+        """暂停时请求一帧，设置截止时间，避免视频末尾无目标帧而永久等待。"""
         self._prime = True
         self._prime_target = target
         self._prime_deadline = _time.perf_counter() + 2.0
@@ -501,7 +472,7 @@ class PlayerEngine(QObject):
 
     def _tick(self) -> None:
         if self._prime and not self._playing:
-            # 정지 중 seek/스텝: 목표 이전 프레임은 버리고 첫 프레임 1장 표시
+            # 丢弃目标前帧，仅显示满足目标的第一帧。
             while True:
                 try:
                     gen, pts, img = self._q.get_nowait()
@@ -514,8 +485,7 @@ class PlayerEngine(QObject):
                 self._prime = False
                 self.frameReady.emit(img, pts)
                 if self._scrubbing:
-                    # 드래그 중 위치의 원천은 마우스다. 디코드된 pts로 되돌리면
-                    # 커서가 뒤로 튄다 — 프레임만 갱신하고 다음 목표를 요청한다.
+                    # 拖动时位置由鼠标决定，不用解码 PTS 回写导致光标后跳；只更新图像并请求下一目标。
                     self._scrub_inflight = False
                     self._pump_scrub()
                 else:
@@ -523,7 +493,7 @@ class PlayerEngine(QObject):
                     self.positionChanged.emit(pts)
                 return
             if _time.perf_counter() > self._prime_deadline:
-                self._prime = False  # 영상 끝 등 — 목표 이상 프레임이 없음
+                self._prime = False  # 视频末尾等情况没有满足目标的帧。
                 if self._scrubbing:
                     self._scrub_inflight = False
                     self._pump_scrub()
@@ -535,14 +505,14 @@ class PlayerEngine(QObject):
         pos = self.position()
         latest = None
         while True:
-            # 보관분(_pending)을 먼저 소비 — 미래 프레임이면 큐에서 더 꺼내지 않는다
+            # 先处理 _pending，未来帧未到时间时不继续出队。
             if self._pending is not None:
                 gen, pts, img = self._pending
                 if gen != self._video.gen:
                     self._pending = None
                     continue
                 if pts <= pos + 0.006:
-                    latest = (pts, img)  # 시각이 지난 프레임 — 최신 것만 남김
+                    latest = (pts, img)  # 已过时帧仅保留最新一张。
                     self._pending = None
                     continue
                 break

@@ -1,10 +1,4 @@
-"""자막 파싱·검증 — 무엇을 받고 무엇을 거부하는가.
-
-이 모듈의 시험은 두 갈래다. 하나는 "원문을 그대로 옮겼는가"(포맷 3종·인코딩·
-마크업), 다른 하나는 "써도 되는 자막인가"(자동 생성·강제 자막·남의 자막 거부).
-뒤쪽이 더 중요하다 — 잘못 파싱하면 대사가 이상해지고 끝이지만, 잘못 채택하면
-사용자가 명시적으로 배제한 ASR 결과가 원문인 척 파이프라인 전체에 실린다.
-"""
+"""测试字幕三种格式、编码及标记清理保留原文，并验证自动、forced 和不匹配字幕的拒绝标准。"""
 from pathlib import Path
 
 import pytest
@@ -12,8 +6,8 @@ from analysis_video.stt import base
 from analysis_video.stt import subtitles as sub
 
 
-def _srt(n=6, step=5.0, length=4.0, body="대사 {i}"):
-    """정상 SRT — 60초 영상 기준 커버리지 0.4로 검증을 통과한다."""
+def _srt(n=6, step=5.0, length=4.0, body="\ub300\uc0ac {i}"):
+    """正常 SRT 在 60 秒视频中覆盖率为 0.4，应通过。"""
     out = []
     for i in range(n):
         start, end = i * step, i * step + length
@@ -27,99 +21,90 @@ def _ts(t: float, sep=","):
     return f"{int(h):02d}:{int(m):02d}:{int(s):02d}{sep}{round(t % 1 * 1000):03d}"
 
 
-# ─── 포맷 3종 ────────────────────────────────────────────────────────────
+# 三种格式。
 def test_srt_parses_times_and_strips_markup():
-    """SRT 마크업(<i>, <font>, ASS 오버라이드)은 본문에 남으면 안 된다 —
-    context.py가 text를 그대로 AI에게 넘긴다."""
-    text = ("1\n00:00:01,000 --> 00:00:04,500\n<i>안녕하세요</i> 여러분\n\n"
+    """字幕样式不能残留到直接交给 AI 的 text。"""
+    text = ("1\n00:00:01,000 --> 00:00:04,500\n<i>\uc548\ub155\ud558\uc138\uc694</i> \uc5ec\ub7ec\ubd84\n\n"
             "2\n00:01:05,250 --> 00:01:09,000\n"
-            "{\\an8}오늘은 <font color=\"#ffffff\">정렬</font>을 봅니다\n")
+            "{\\an8}\uc624\ub298\uc740 <font color=\"#ffffff\">\uc815\ub82c</font>\uc744 \ubd05\ub2c8\ub2e4\n")
     cues, notes = sub.parse(text, "srt")
     assert notes == []
     assert [(c.start, c.end) for c in cues] == [(1.0, 4.5), (65.25, 69.0)]
-    assert cues[0].text == "안녕하세요 여러분"
-    assert cues[1].text == "오늘은 정렬을 봅니다"
+    assert cues[0].text == "\uc548\ub155\ud558\uc138\uc694 \uc5ec\ub7ec\ubd84"
+    assert cues[1].text == "\uc624\ub298\uc740 \uc815\ub82c\uc744 \ubd05\ub2c8\ub2e4"
 
 
 def test_srt_keeps_braces_that_are_not_ass_overrides():
-    """강의 자막에는 코드가 나온다. `{ ... }`를 무조건 지우면 본문이 사라진다."""
-    text = "1\n00:00:01,000 --> 00:00:04,000\n{\\an8}함수는 {return x;} 로 끝납니다\n"
+    """保留教程代码中的普通花括号。"""
+    text = "1\n00:00:01,000 --> 00:00:04,000\n{\\an8}\ud568\uc218\ub294 {return x;} \ub85c \ub05d\ub0a9\ub2c8\ub2e4\n"
     cues, _ = sub.parse(text, "srt")
-    assert cues[0].text == "함수는 {return x;} 로 끝납니다"
+    assert cues[0].text == "\ud568\uc218\ub294 {return x;} \ub85c \ub05d\ub0a9\ub2c8\ub2e4"
 
 
 def test_vtt_skips_headers_and_settings_and_keeps_speaker():
-    """WEBVTT 머리말·NOTE·STYLE 블록, 큐 식별자, 큐 설정은 큐가 아니다.
-    화자(<v 이름>)는 text 안에 남긴다 — segments의 별도 키에 두면 context.md가
-    렌더하지 않아 AI에게 닿지 않는다."""
-    text = ("WEBVTT - 강의\n\n"
-            "NOTE 이 줄은 큐가 아니다\n\n"
+    """VTT 标头、注释、样式和设置不是对白；说话人应写入 text 供 context 展示。"""
+    text = ("WEBVTT - \uac15\uc758\n\n"
+            "NOTE \uc774 \uc904\uc740 \ud050\uac00 \uc544\ub2c8\ub2e4\n\n"
             "STYLE\n::cue { color: white }\n\n"
             "intro\n00:00:01.000 --> 00:00:03.000 line:0 position:50% align:start\n"
-            "<v 강사>오늘은 <c.highlight>정렬</c>을 봅니다\n\n"
-            "01:05.500 --> 01:09.000\n두 번째 줄\n계속되는 줄\n")
+            "<v \uac15\uc0ac>\uc624\ub298\uc740 <c.highlight>\uc815\ub82c</c>\uc744 \ubd05\ub2c8\ub2e4\n\n"
+            "01:05.500 --> 01:09.000\n\ub450 \ubc88\uc9f8 \uc904\n\uacc4\uc18d\ub418\ub294 \uc904\n")
     cues, _ = sub.parse(text, "vtt")
     assert len(cues) == 2, [c.text for c in cues]
-    assert cues[0].text == "강사: 오늘은 정렬을 봅니다"
-    # 시:분:초가 아니라 분:초로 적힌 VTT도 받는다
+    assert cues[0].text == "\uac15\uc0ac: \uc624\ub298\uc740 \uc815\ub82c\uc744 \ubd05\ub2c8\ub2e4"
+    # 支持仅分钟与秒的 VTT 时间戳。
     assert (cues[1].start, cues[1].end) == (65.5, 69.0)
-    assert cues[1].text == "두 번째 줄 계속되는 줄"
+    assert cues[1].text == "\ub450 \ubc88\uc9f8 \uc904 \uacc4\uc18d\ub418\ub294 \uc904"
 
 
 def test_windows_line_endings_and_bom(tmp_path):
-    """SRT는 대부분 윈도우 도구가 만든다 — CRLF와 BOM이 기본값이다. 줄 끝을
-    정규화하지 않으면 블록이 갈리지 않아 파일 전체가 큐 0개로 나온다."""
+    """支持 Windows 常见 CRLF 和 BOM，先规范换行以正确分块。"""
     path = tmp_path / "lecture.srt"
     path.write_bytes(_srt().replace("\n", "\r\n").encode("utf-8-sig"))
     result, notes = sub.result_from_file(path, duration=60.0, kind="explicit")
     assert result is not None, notes
     assert result["source"]["n_cues"] == 6
-    assert result["segments"][0]["text"] == "대사 0"
+    assert result["segments"][0]["text"] == "\ub300\uc0ac 0"
 
 
 def test_entities_are_unescaped_after_tags_are_removed():
-    """작성자가 글자로 적은 `&lt;i&gt;`는 태그가 아니다. 엔티티를 먼저 풀면
-    그것이 진짜 태그로 둔갑해 본문이 지워진다."""
+    """先删标签再解实体，保留作者以实体表示的字面标签。"""
     text = ("1\n00:00:01,000 --> 00:00:04,000\n"
-            "&lt;i&gt;기울임&lt;/i&gt; 태그와 A&amp;B, &quot;인용&quot;\n")
+            "&lt;i&gt;\uae30\uc6b8\uc784&lt;/i&gt; \ud0dc\uadf8\uc640 A&amp;B, &quot;\uc778\uc6a9&quot;\n")
     cues, _ = sub.parse(text, "srt")
-    assert cues[0].text == '<i>기울임</i> 태그와 A&B, "인용"'
+    assert cues[0].text == '<i>\uae30\uc6b8\uc784</i> \ud0dc\uadf8\uc640 A&B, "\uc778\uc6a9"'
 
 
 def test_entity_unescape_happens_exactly_once_across_stages():
-    """`&amp;lt;i&amp;gt;`는 "화면에 &lt;i&gt;라고 보여 준다"는 뜻이고, 마크업을
-    설명하는 강의 자막에 실제로 나온다. html.unescape는 멱등이 아니라 걸 때마다
-    한 겹씩 벗겨진다 — 그런데 내장 트랙은 split이 정제해 파일로 쓰고 transcribe가
-    그 파일을 사이드카와 구분 없이 되읽으므로 정제가 두 번 돈다. 그래서 푸는 자리는
-    읽는 쪽 한 곳뿐이어야 한다."""
-    payload = "&amp;lt;i&amp;gt; 는 이탤릭 태그다"
+    """重复 html.unescape 会逐层剥离实体；内置字幕写后再读，只能在读取端解码一次。"""
+    payload = "&amp;lt;i&amp;gt; \ub294 \uc774\ud0e4\ub9ad \ud0dc\uadf8\ub2e4"
 
-    # 쓰는 쪽(split)은 풀지 않는다 — 글자가 그대로 남아 SRT로 나간다
+    # 写入端不解实体，原样保存到 SRT。
     written = sub.clean_text(payload, unescape=False)
     assert written == payload
-    # 읽는 쪽(파서)이 한 번만 푼다 → 작성자가 의도한 화면 그대로
-    assert sub.clean_text(written) == "&lt;i&gt; 는 이탤릭 태그다"
+    # 读取端解码一次，还原作者预期的显示文本。
+    assert sub.clean_text(written) == "&lt;i&gt; \ub294 \uc774\ud0e4\ub9ad \ud0dc\uadf8\ub2e4"
 
-    # 양쪽에서 풀면 어떻게 망가지는지를 고정한다 — unescape 인자가 있는 이유다.
+    # 测试双重解码的破坏结果，说明 unescape 开关必要性。
     twice = sub.clean_text(sub.clean_text(payload))
-    assert twice == "<i> 는 이탤릭 태그다"          # 글자였던 것이 진짜 태그가 됐다
-    assert sub.clean_text(twice) == "는 이탤릭 태그다"  # 다음 정제에서 본문째 사라진다
+    assert twice == "<i> \ub294 \uc774\ud0e4\ub9ad \ud0dc\uadf8\ub2e4"          # 字面文字变成真正标签。
+    assert sub.clean_text(twice) == "\ub294 \uc774\ud0e4\ub9ad \ud0dc\uadf8\ub2e4"  # 再清理一次就会丢失正文。
 
 
-# ─── SMI: 종료 시각 유도 ─────────────────────────────────────────────────
+# SMI 结束时间推导。
 SMI_DOC = """<SAMI>
 <HEAD>
 <STYLE TYPE="text/css">
 <!--
 P { margin-left: 8pt; }
-.KRCC { Name: 한국어; lang: ko-KR; }
+.KRCC { Name: \ud55c\uad6d\uc5b4; lang: ko-KR; }
 -->
 </STYLE>
 </HEAD>
 <BODY>
-<SYNC Start=1000><P Class=KRCC>첫 번째 대사입니다
+<SYNC Start=1000><P Class=KRCC>\uccab \ubc88\uc9f8 \ub300\uc0ac\uc785\ub2c8\ub2e4
 <SYNC Start=3000><P Class=KRCC>&nbsp;
-<SYNC Start=20000><P Class=KRCC>한참 뒤의<br>두 번째 대사
+<SYNC Start=20000><P Class=KRCC>\ud55c\ucc38 \ub4a4\uc758<br>\ub450 \ubc88\uc9f8 \ub300\uc0ac
 <SYNC Start=23000><P Class=KRCC>&nbsp;
 </BODY>
 </SAMI>
@@ -127,116 +112,110 @@ P { margin-left: 8pt; }
 
 
 def test_smi_end_comes_from_the_blank_cue():
-    """SMI에는 종료 시각이 없다. 빈 큐(&nbsp;)를 못 거르면 첫 대사가 20초까지
-    늘어나 그동안의 다른 화면에 통째로 배정된다 — 이 모듈에서 제일 위험한 곳."""
+    """空 SMI 句须结束上一句，不能延长到下一对白并分配到错误画面。"""
     cues, _ = sub.parse(SMI_DOC, "smi")
     assert len(cues) == 2
     assert (cues[0].start, cues[0].end) == (1.0, 3.0)
-    assert cues[0].text == "첫 번째 대사입니다"
+    assert cues[0].text == "\uccab \ubc88\uc9f8 \ub300\uc0ac\uc785\ub2c8\ub2e4"
     assert (cues[1].start, cues[1].end) == (20.0, 23.0)
-    assert cues[1].text == "한참 뒤의 두 번째 대사"   # <br>은 공백이지 삭제가 아니다
+    assert cues[1].text == "\ud55c\ucc38 \ub4a4\uc758 \ub450 \ubc88\uc9f8 \ub300\uc0ac"   # br 替换为空格，不直接删除。
 
 
 def test_smi_without_blank_cues_is_capped_not_stretched():
-    """빈 큐를 안 넣은 파일에서 '다음 SYNC까지'를 그대로 믿으면 자막 하나가
-    수십 초를 덮는다."""
+    """缺少空句时也不能无限延长至下一 SYNC。"""
     doc = ("<SAMI><BODY>\n"
-           "<SYNC Start=1000><P Class=KRCC>짧게 말하고 오래 침묵\n"
-           "<SYNC Start=60000><P Class=KRCC>다음 대사\n"
+           "<SYNC Start=1000><P Class=KRCC>\uc9e7\uac8c \ub9d0\ud558\uace0 \uc624\ub798 \uce68\ubb35\n"
+           "<SYNC Start=60000><P Class=KRCC>\ub2e4\uc74c \ub300\uc0ac\n"
            "</BODY></SAMI>")
     cues, notes = sub.parse(doc, "smi")
     assert cues[0].end == 1.0 + sub.SMI_MAX_CUE
-    assert any("잘랐습니다" in n for n in notes), notes
-    # 마지막 큐도 같은 상한으로 닫힌다. </BODY></SAMI> 꼬리가 본문에 붙지 않아야 한다
-    assert cues[1].text == "다음 대사"
+    assert any("截断" in n for n in notes), notes
+    # 末句同样受长度上限约束，结束标签不能混入正文。
+    assert cues[1].text == "\ub2e4\uc74c \ub300\uc0ac"
 
 
 def test_smi_picks_one_language_class_deterministically():
-    """다국어 SMI(KRCC+ENCC)를 그냥 이으면 한 대사가 '안녕하세요 Hello'가 된다."""
+    """多语言 SMI 须选择一个类别，不能把两种语言拼在一起。"""
     doc = ["<SAMI><BODY>"]
     for i in range(4):
-        doc.append(f"<SYNC Start={1000 + i * 4000}><P Class=KRCC>한국어 {i}"
+        doc.append(f"<SYNC Start={1000 + i * 4000}><P Class=KRCC>\ud55c\uad6d\uc5b4 {i}"
                    f"<P Class=ENCC>&nbsp;")
     doc.append("<SYNC Start=17000><P Class=KRCC>&nbsp;<P Class=ENCC>English only")
     doc.append("</BODY></SAMI>")
     cues, notes = sub.parse("\n".join(doc), "smi")
-    assert [c.text for c in cues] == [f"한국어 {i}" for i in range(4)]
+    assert [c.text for c in cues] == [f"\ud55c\uad6d\uc5b4 {i}" for i in range(4)]
     assert any("KRCC" in n for n in notes), notes
 
 
 def test_smi_is_usually_cp949():
-    """한국어 SMI 배포본은 대개 CP949다. UTF-8로만 읽으려 하면 파일 전체를 잃는다."""
+    """保留韩语 SMI 的 CP949 兼容，不能只按 UTF-8 读取。"""
     raw = SMI_DOC.encode("cp949")
     text, encoding = sub.decode_bytes(raw)
     assert encoding == "cp949"
     cues, _ = sub.parse(text, "smi")
-    assert cues[0].text == "첫 번째 대사입니다"
+    assert cues[0].text == "\uccab \ubc88\uc9f8 \ub300\uc0ac\uc785\ub2c8\ub2e4"
 
 
 def test_utf8_is_tried_before_cp949():
-    """순서가 뒤집히면 CP949가 UTF-8 문서를 '성공적으로' 깨진 글자로 읽는다."""
+    """UTF-8 必须优先，避免 CP949 把它静默解成乱码。"""
     text, encoding = sub.decode_bytes(SMI_DOC.encode("utf-8"))
     assert encoding == "utf-8"
-    assert "첫 번째 대사입니다" in text
-    text, encoding = sub.decode_bytes("한글\n".encode("utf-8-sig"))
-    assert (text, encoding) == ("한글\n", "utf-8-sig")
+    assert "\uccab \ubc88\uc9f8 \ub300\uc0ac\uc785\ub2c8\ub2e4" in text
+    text, encoding = sub.decode_bytes("\ud55c\uae00\n".encode("utf-8-sig"))
+    assert (text, encoding) == ("\ud55c\uae00\n", "utf-8-sig")
 
 
-# ─── 거부 기준 ───────────────────────────────────────────────────────────
+# 拒绝标准。
 def test_youtube_auto_captions_are_rejected():
-    """사용자가 자동 생성 자막을 명시적으로 배제했고, 실수로 유입될 통로는
-    파일명이 수동 자막과 같은 이 경로뿐이다. 지문은 롤업이다."""
-    # 유튜브 ASR의 실제 형태: 확정된 앞부분을 그대로 물고, 새 단어만 <c>로 감싸
-    # 인라인 타이밍과 함께 붙여 다시 내보낸다.
-    words = ["안녕하세요", "여러분", "오늘은", "자막", "이야기를", "합니다"]
+    """自动字幕与人工字幕文件名相同，须通过滚动累积特征识别。"""
+    # 模拟 YouTube ASR：保留已确定前缀，新词用 c 标签和行内时间戳追加。
+    words = ["\uc548\ub155\ud558\uc138\uc694", "\uc5ec\ub7ec\ubd84", "\uc624\ub298\uc740", "\uc790\ub9c9", "\uc774\uc57c\uae30\ub97c", "\ud569\ub2c8\ub2e4"]
     lines = ["WEBVTT", ""]
     for i, word in enumerate(words):
         lines += [f"{_ts(i * 2, '.')} --> {_ts(i * 2 + 2, '.')} align:start position:0%",
                   " ".join(words[:i]) + f"<00:00:0{i}.500><c> {word}</c>", ""]
     cues, _ = sub.parse("\n".join(lines), "vtt")
-    assert cues[2].text == "안녕하세요 여러분 오늘은"
+    assert cues[2].text == "\uc548\ub155\ud558\uc138\uc694 \uc5ec\ub7ec\ubd84 \uc624\ub298\uc740"
 
-    # duration을 짧게 잡아 커버리지가 아니라 롤업으로 걸리는 것을 못박는다
+    # 缩短视频时长，确保拒绝原因是滚动而非低覆盖率。
     report = sub.evaluate(cues, duration=30.0)
     assert not report.ok
-    assert "자동 생성" in report.reason and report.rollup > sub.MAX_ROLLUP
+    assert "自动生成" in report.reason and report.rollup > sub.MAX_ROLLUP
 
 
 def test_handwritten_repetition_is_not_a_rollup():
-    """반복 대사·후렴이 몇 번 있다고 자동 생성으로 몰면 멀쩡한 자막을 잃는다."""
-    text = _srt(n=8, body="{i}번째 문장")
-    cues, _ = sub.parse(text.replace("2번째 문장", "1번째 문장"), "srt")
+    """少量重复对白或副歌不能误判为自动字幕。"""
+    text = _srt(n=8, body="{i}\ubc88\uc9f8 \ubb38\uc7a5")
+    cues, _ = sub.parse(text.replace("2\ubc88\uc9f8 \ubb38\uc7a5", "1\ubc88\uc9f8 \ubb38\uc7a5"), "srt")
     assert sub.evaluate(cues, duration=60.0).ok
 
 
 def test_forced_subtitles_are_rejected_by_coverage():
-    """외국어 구간만 번역한 강제 자막을 전사로 채택하면 영상 대부분이 '(무음)'이
-    된다 — 오디오에는 말이 있는데도."""
+    """不完整 forced 字幕不能使大量真实讲话被误标为静音。"""
     cues, _ = sub.parse(_srt(n=6, step=40.0, length=1.5), "srt")
     report = sub.evaluate(cues, duration=300.0)
     assert not report.ok
-    assert "강제 자막" in report.reason
+    assert "强制字幕" in report.reason
     assert report.coverage == pytest.approx(9.0 / 300.0)
 
 
 def test_too_few_cues_is_not_a_dialogue_track():
     cues, _ = sub.parse(_srt(n=3), "srt")
     report = sub.evaluate(cues, duration=60.0)
-    assert not report.ok and "큐가 3개" in report.reason
+    assert not report.ok and "仅有 3 条" in report.reason
 
 
 def test_subtitles_of_another_video_are_rejected():
-    """어간이 같아 딸려 들어온 남의 자막 — 큐가 영상 길이 밖으로 나간다."""
+    """同主干但属于其他视频的字幕会超出时长，应拒绝。"""
     cues, _ = sub.parse(_srt(n=6, step=5.0).replace("00:00:", "01:00:"), "srt")
     report = sub.evaluate(cues, duration=60.0)
-    assert not report.ok and "벗어납니다" in report.reason
+    assert not report.ok and "超出" in report.reason
 
 
 def test_coverage_counts_the_union_not_the_sum():
-    """두 화자가 동시에 말하는 구간은 큐가 겹친다. 그냥 더하면 커버리지가
-    부풀어 강제 자막 방어가 헐거워진다."""
-    cues = [sub.Cue(0.0, 10.0, "가"), sub.Cue(1.0, 9.0, "나"), sub.Cue(5.0, 12.0, "다"),
-            sub.Cue(50.0, 55.0, "라"), sub.Cue(56.0, 58.0, "마")]
+    """重叠对白按时间并集算覆盖率，避免虚增而放过不完整字幕。"""
+    cues = [sub.Cue(0.0, 10.0, "\uac00"), sub.Cue(1.0, 9.0, "\ub098"), sub.Cue(5.0, 12.0, "\ub2e4"),
+            sub.Cue(50.0, 55.0, "\ub77c"), sub.Cue(56.0, 58.0, "\ub9c8")]
     report = sub.evaluate(cues, duration=100.0)
     assert report.coverage == pytest.approx((12.0 + 5.0 + 2.0) / 100.0)
     assert report.span == (0.0, 58.0)
@@ -249,7 +228,7 @@ def test_good_subtitle_is_accepted():
     assert (report.n_cues, report.rollup) == (6, 0.0)
 
 
-# ─── 사이드카 후보와 순위 ────────────────────────────────────────────────
+# 旁挂候选与排序。
 def _touch(directory: Path, *names: str) -> Path:
     for name in names:
         (directory / name).write_text("x", encoding="utf-8")
@@ -257,21 +236,19 @@ def _touch(directory: Path, *names: str) -> Path:
 
 
 def _ranked(video: Path, sub_lang: str | None = None) -> list:
-    """사이드카 풀만 세운 순위. 내장 트랙까지 가로지르는 비교는
-    test_subtitle_ladder.py가 본다."""
+    """这里只测试旁挂池，跨内置来源比较见 test_subtitle_ladder。"""
     return sub.rank(sub.sidecar_candidates(video), sub_lang)
 
 
 def test_sidecar_accepts_the_language_code_pattern(tmp_path):
-    """yt-dlp 기본 출력이 `영상.mp4` + `영상.ko.srt`다. `<어간>.<확장자>`만 보면
-    가장 흔한 경우를 통째로 놓친다."""
-    video = tmp_path / "강의 1강.mp4"
+    """支持 yt-dlp 常见的主干加语言标签文件名。"""
+    video = tmp_path / "\uac15\uc758 1\uac15.mp4"
     video.write_text("v", encoding="utf-8")
-    _touch(tmp_path, "강의 1강.ko.srt")
+    _touch(tmp_path, "\uac15\uc758 1\uac15.ko.srt")
     ranked = _ranked(video, "ko")
-    assert [c.path.name for c in ranked] == ["강의 1강.ko.srt"]
+    assert [c.path.name for c in ranked] == ["\uac15\uc758 1\uac15.ko.srt"]
     assert ranked[0].language == "ko"
-    # 후보가 하나면 고를 것이 없으니 남길 말도 없다
+    # 单候选没有选择比较，无需选择备注。
     assert sub.choice_notes(ranked[0], ranked, "ko") == []
 
 
@@ -281,33 +258,28 @@ def test_sidecar_accepts_full_name_form_and_ignores_strangers(tmp_path):
     _touch(tmp_path, "lecture.mp4.srt", "other.srt", "lecture.txt")
     ranked = _ranked(video)
     assert [c.path.name for c in ranked] == ["lecture.mp4.srt"]
-    assert ranked[0].language is None       # "mp4"는 언어 코드가 아니다
+    assert ranked[0].language is None       # mp4 不是语言代码。
 
 
 def test_sidecar_choice_is_deterministic_and_explained(tmp_path):
-    """여럿이면 규칙으로 고르고 이유를 남긴다 — 조용히 고르면 나중에 되짚을 수 없다."""
+    """多个候选按规则选择并记录原因。"""
     video = tmp_path / "lecture.mp4"
     video.write_text("v", encoding="utf-8")
     _touch(tmp_path, "lecture.ko.forced.srt", "lecture.en.srt",
            "lecture.ko.vtt", "lecture.ko.srt", "lecture.smi")
 
     ranked = _ranked(video, "ko")
-    assert ranked[0].path.name == "lecture.ko.srt"   # 언어 일치 + forced 아님 + 포맷
+    assert ranked[0].path.name == "lecture.ko.srt"   # 语言匹配、非 forced、格式偏好。
     notes = sub.choice_notes(ranked[0], ranked, "ko")
     assert len(notes) == 1 and "lecture.ko.srt" in notes[0]
-    # 같은 언어 등급 안에서는 forced가 최후다
+    # 同语言等级内 forced 排最后。
     assert [c.path.name for c in ranked[:3]] == [
         "lecture.ko.srt", "lecture.ko.vtt", "lecture.ko.forced.srt"]
 
-    # 요청 언어가 없으면 태그 없는 것 — 도구가 붙인 이름이 아니라 사용자가
-    # 직접 둔 그 자막이다. 포맷 선호(srt>smi)보다 이쪽이 앞선다.
+    # 无匹配请求语言时，无标签字幕优先于其他语言，先于格式偏好。
     assert _ranked(video)[0].path.name == "lecture.smi"
 
-    # 언어가 forced보다 앞이다. 예전에는 반대라 목표 언어의 forced 자막이 다른
-    # 언어의 정상 자막에게 졌는데, 이제 거부된 후보는 다음 순위로 내려가므로
-    # (cli._subtitle_transcript) 진짜 강제 자막은 커버리지 하한에서 걸러지고
-    # 그 자리를 영어 자막이 받는다. 이름만 forced인 정상 한국어 자막이라면
-    # 그것을 쓰는 편이 옳다 — 요청한 언어가 그쪽이다.
+    # 语言优先于文件名 forced；真正 forced 由覆盖率筛掉，不能因名称误丢完整目标语言字幕。
     for name in ("lecture.ko.srt", "lecture.ko.vtt", "lecture.smi"):
         (tmp_path / name).unlink()
     assert [c.path.name for c in _ranked(video, "ko")] == [
@@ -316,10 +288,7 @@ def test_sidecar_choice_is_deterministic_and_explained(tmp_path):
 
 @pytest.mark.parametrize("container", ["mkv", "avi", "mov", "ts"])
 def test_container_extension_is_not_a_language_tag(tmp_path, container):
-    """`강의.mkv.srt`는 agent_guide가 안내하는 배치 형태다. 어간의 마지막 마디를
-    그냥 떼면 "mkv"·"avi"·"mov"·"ts"가 2~3글자라는 이유로 언어가 되어
-    transcript.json의 source.language가 거짓이 되고, 사이드카 선택 순위와
-    --sub-lang 일치 판정이 그 거짓 위에서 돈다."""
+    """完整视频文件名加字幕扩展名时，mkv、avi、mov、ts 不应误判语言，避免污染来源和排序。"""
     video = tmp_path / f"lecture.{container}"
     video.write_text("v", encoding="utf-8")
     sidecar = tmp_path / f"lecture.{container}.srt"
@@ -327,15 +296,14 @@ def test_container_extension_is_not_a_language_tag(tmp_path, container):
 
     assert _ranked(video)[0].path == sidecar
     assert sub.language_of(sidecar, f"lecture.{container}.") is None
-    # 접두사를 모르는 호출(--transcript 지목)에서는 옆의 영상이 같은 증거가 된다
+    # 未提供前缀时，旁边的视频文件可证明名称主干。
     assert sub.language_of(sidecar) is None
     result, _ = sub.result_from_file(sidecar, duration=60.0, kind="sidecar")
     assert result["source"]["language"] is None
 
 
 def test_language_tag_is_read_after_the_video_name(tmp_path):
-    """두 배치 형태(`<어간>.<언어>` · `<파일명전체>.<언어>`)를 다 살려야 한다 —
-    접두사가 긴 쪽을 먼저 벗겨야 둘이 갈리지 않는다."""
+    """支持主干或完整文件名后加语言标签，优先剥离较长前缀。"""
     video = tmp_path / "lecture.mkv"
     video.write_text("v", encoding="utf-8")
     _touch(tmp_path, "lecture.ko.srt", "lecture.mkv.en.srt")
@@ -346,9 +314,7 @@ def test_language_tag_is_read_after_the_video_name(tmp_path):
 
 
 def test_lone_forced_sidecar_is_recorded_not_taken_silently(tmp_path):
-    """forced는 순위에서 최후지만 후보가 그것뿐이면 채택된다. 후보가 하나면
-    선택 메모가 생기지 않으므로, 기록하지 않으면 강제 자막을 썼다는 사실이
-    산출물 어디에도 남지 않는다."""
+    """即使只有一个候选也记录 forced 警告，不依赖多候选选择备注。"""
     video = tmp_path / "movie.mp4"
     video.write_text("v", encoding="utf-8")
     sidecar = tmp_path / "movie.forced.srt"
@@ -358,8 +324,7 @@ def test_lone_forced_sidecar_is_recorded_not_taken_silently(tmp_path):
     notes = sub.choice_notes(ranked[0], ranked, None)
     assert ranked[0].path == sidecar
     assert len(notes) == 1 and "forced" in notes[0] and "movie.forced.srt" in notes[0]
-    # 거부까지 하지는 않는다 — 내장 트랙의 forced 비트와 달리 이건 파일명 관례일
-    # 뿐이라, 거부하면 사용자가 가진 유일한 자막을 이름 때문에 잃는다.
+    # 文件名惯例不等于容器 forced 声明，不因此直接拒绝。
     result, _ = sub.result_from_file(sidecar, duration=60.0, kind="sidecar")
     assert result is not None
 
@@ -370,19 +335,18 @@ def test_no_sidecar_is_not_an_error(tmp_path):
     assert sub.sidecar_candidates(video) == []
 
 
-# ─── 결과 조립 ───────────────────────────────────────────────────────────
+# 结果组装。
 def test_result_from_file_matches_the_transcript_schema(tmp_path):
-    """소비자(manifest.build_metadata·GUI)는 text/segments/backend/model만 읽는다 —
-    자막 출처도 whisper와 같은 모양이어야 하고, source는 더한 키다."""
+    """字幕与 Whisper 返回同一结果结构，source 是补充字段。"""
     path = tmp_path / "lecture.ko.srt"
     path.write_text(_srt(), encoding="utf-8")
     result, notes = sub.result_from_file(path, duration=60.0, kind="sidecar")
 
     assert result["backend"] == "subtitle" and result["device"] == "none"
     assert result["model"] == "srt"
-    assert result["words"] == []          # 자막 시각은 큐 단위다 — 단어로 쪼갤 근거가 없다
-    assert result["text"].startswith("대사 0 대사 1")
-    assert result["segments"][0] == {"start": 0.0, "end": 4.0, "text": "대사 0"}
+    assert result["words"] == []          # 字幕只有句级时间，不虚构词级时间。
+    assert result["text"].startswith("\ub300\uc0ac 0 \ub300\uc0ac 1")
+    assert result["segments"][0] == {"start": 0.0, "end": 4.0, "text": "\ub300\uc0ac 0"}
 
     source = result["source"]
     assert source["kind"] == "sidecar" and source["format"] == "srt"
@@ -394,13 +358,12 @@ def test_result_from_file_matches_the_transcript_schema(tmp_path):
 
 
 def test_result_from_file_reports_why_it_refused(tmp_path):
-    """거부는 예외가 아니라 사유다 — 사이드카는 폴백해야 하고 명시 지정은
-    멈춰야 하는데, 그 분기는 사다리를 아는 호출자의 몫이다."""
+    """拒绝返回原因而非异常，是否回退由调用方按显式或自动选择决定。"""
     path = tmp_path / "lecture.ko.srt"
     path.write_text(_srt(n=2), encoding="utf-8")
     result, notes = sub.result_from_file(path, duration=60.0, kind="sidecar")
     assert result is None
-    assert len(notes) == 1 and "큐가 2개" in notes[0]
+    assert len(notes) == 1 and "仅有 2 条" in notes[0]
 
     other = tmp_path / "lecture.ass"
     other.write_text("[Script Info]", encoding="utf-8")
@@ -408,48 +371,43 @@ def test_result_from_file_reports_why_it_refused(tmp_path):
     assert result is None and ".ass" in notes[0]
 
 
-# ─── 지목한 자막: 판정을 거부에서 신고로 ────────────────────────────────
+# 显式字幕：质量拒绝降为报告。
 def test_named_file_is_used_even_when_the_quality_checks_would_refuse(tmp_path):
-    """--transcript로 지목한 파일은 품질 검사에 걸려도 쓴다.
-
-    그 검사들은 도구가 스스로 찾아낸 후보 여럿에서 고르기 위한 것이다. 사용자가
-    파일을 짚은 순간 고르는 일은 끝났고, 남은 것은 정보뿐이다. 0.1.0에서는
-    커버리지 11%짜리 강제 자막을 지목해도 거부됐고 안내가 제시한 두 대안은
-    **둘 다 그 파일을 쓰지 않아서**, 알고도 쓰겠다는 통로가 없었다."""
+    """用户 --transcript 明确选择的可解析文件，即使质量阈值未通过仍使用，并记录问题。"""
     path = tmp_path / "lecture.ko.srt"
-    # 60초 영상에 6초만 덮는 자막 = 커버리지 0.1 → 강제 자막으로 의심되는 구간
+    # 60 秒视频只覆盖 6 秒，覆盖率 0.1，模拟疑似 forced。
     path.write_text(_srt(n=6, step=1.0, length=1.0), encoding="utf-8")
 
     refused, why = sub.result_from_file(path, duration=60.0, kind="sidecar")
-    assert refused is None, "자동 탐색에서는 그대로 거부되어야 한다"
-    assert "덮습니다" in why[0]
+    assert refused is None, "自动选择时仍须拒绝"
+    assert "覆盖" in why[0]
 
     used, notes = sub.result_from_file(path, duration=60.0, kind="explicit",
                                        enforce_quality=False)
     assert used is not None
     assert len(used["segments"]) == 6
-    # 사유는 버려지지 않는다 — 산출물만 보고도 어떤 자막이었는지 알 수 있어야 한다
+    # 保留质量原因，便于仅凭产物追溯。
     waived = [n for n in notes if n.startswith(sub.WAIVED)]
-    assert len(waived) == 1 and "덮습니다" in waived[0]
+    assert len(waived) == 1 and "覆盖" in waived[0]
     assert used["source"]["notes"] == notes
 
 
 def test_named_file_with_no_cues_is_still_refused(tmp_path):
-    """품질이 아니라 '쓸 것이 없다'는 사실 — 통과시키면 빈 전사가 자막인 척 남는다."""
+    """零字幕句是无可用内容，必须拒绝，不是假装有效的空转录。"""
     path = tmp_path / "empty.ko.srt"
     path.write_text("", encoding="utf-8")
 
     result, notes = sub.result_from_file(path, duration=60.0, kind="explicit",
                                          enforce_quality=False)
     assert result is None
-    assert any("대사가 하나도 없어" in n for n in notes), notes
+    assert any("没有任何对白" in n for n in notes), notes
 
 
 def test_result_carries_the_encoding_and_parser_notes(tmp_path):
     path = tmp_path / "lecture.smi"
     doc = ["<SAMI><BODY>"]
     for i in range(6):
-        doc.append(f"<SYNC Start={i * 5000}><P Class=KRCC>대사 {i}")
+        doc.append(f"<SYNC Start={i * 5000}><P Class=KRCC>\ub300\uc0ac {i}")
         doc.append(f"<SYNC Start={i * 5000 + 4000}><P Class=KRCC>&nbsp;")
     doc.append("</BODY></SAMI>")
     path.write_bytes("\n".join(doc).encode("cp949"))
@@ -462,22 +420,19 @@ def test_result_carries_the_encoding_and_parser_notes(tmp_path):
 
 
 def test_source_is_assembled_by_the_shared_builder():
-    """source의 모양은 stt/base.py 한 곳에서만 만든다. 자막용 사본을 따로 두면
-    자막 밖의 출처(whisper·빈 전사)와 키가 갈리고, 소비자는 '없음'과 '옛 스키마'를
-    구분할 수 없게 된다."""
+    """source 仅由 stt.base 组装，避免不同来源字段漂移。"""
     cues, _ = sub.parse(_srt(), "srt")
     result, _ = sub.result_from_cues(cues, 60.0, kind="sidecar", fmt="srt")
     assert set(result["source"]) == set(base.build_source("whisper"))
-    assert not hasattr(sub, "make_source"), "base.build_source와 중복된 사본"
-    assert not hasattr(sub, "SOURCE_KINDS"), "base.SOURCE_KINDS와 중복된 사본"
+    assert not hasattr(sub, "make_source"), "重复维护了 base.build_source"
+    assert not hasattr(sub, "SOURCE_KINDS"), "重复维护了 base.SOURCE_KINDS"
     with pytest.raises(ValueError):
-        # 오타가 조용히 산출물에 실리지 않는다 — 판정은 base.build_source가 한다
+        # 非法来源拼写由 build_source 拒绝，不能静默写入产物。
         sub.result_from_cues(cues, 60.0, kind="subtitle", fmt="srt")
 
 
 def test_embedded_track_goes_through_the_same_gate():
-    """내장 트랙은 컨테이너에서 큐를 직접 뽑으므로 파일 경로가 없다 —
-    검증·조립은 사이드카와 같은 길을 타야 기준이 하나로 유지된다."""
+    """内置字幕与旁挂共用验证和组装标准。"""
     cues, _ = sub.parse(_srt(), "srt")
     result, notes = sub.result_from_cues(cues, 60.0, kind="embedded", fmt="srt",
                                          track=2, language="ko")
@@ -486,4 +441,4 @@ def test_embedded_track_goes_through_the_same_gate():
     assert notes == []
 
     bad, notes = sub.result_from_cues(cues[:2], 60.0, kind="embedded", fmt="srt", track=2)
-    assert bad is None and "큐가 2개" in notes[0]
+    assert bad is None and "仅有 2 条" in notes[0]

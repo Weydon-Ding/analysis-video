@@ -1,8 +1,4 @@
-"""대사 싱크 창 — Apple Music 가사 싱크 방식.
-
-현재 재생 위치의 세그먼트를 하이라이트하고 자동 스크롤(가운데 정렬),
-클릭하면 그 시점으로 seek.
-"""
+"""对白同步窗口：高亮并居中滚动当前句，点击跳到对应时间。"""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QVBoxLayout, QWidget
@@ -22,7 +18,7 @@ class DialogueSyncWindow(ChildWindow):
         layout = QVBoxLayout(self)
         self._list = QListWidget()
         self._list.setWordWrap(True)
-        self._list.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 전역 단축키 우선
+        self._list.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 全局快捷键优先。
         self._list.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self._list)
 
@@ -31,9 +27,7 @@ class DialogueSyncWindow(ChildWindow):
         self._populate()
 
     def retranslate(self) -> None:
-        """번역할 것이 없다 — 이 창이 내보내는 글자는 전부 원본 대사(전사 결과)와
-        시각이고, 창 제목은 세션이 갈아 끼운다. 빈 구현을 명시해 '빠뜨린 창'과
-        '번역할 것이 없는 창'을 구분한다."""
+        """此窗仅显示原对白和时间，无需翻译；标题由 Session 更新。显式空实现区别于遗漏。"""
 
     def _on_item_clicked(self, item) -> None:
         self.session.engine.seek(item.data(Qt.ItemDataRole.UserRole))

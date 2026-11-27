@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 268" width="980" height="268" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+<title id="t">analysis-video 流水线：split、transcribe、frames、context.md、review</title>
+<desc id="d">五个顺序阶段：split 拆分视频与字幕资源；transcribe 优先字幕，无可用字幕时使用 Whisper；frames 检测画面变化并提取；context.md 对齐画面、时间与对白；review 保存智能体撰写的分析报告。</desc>
+<rect x="0.5" y="0.5" width="979" height="267" rx="14" fill="#0a0d12" stroke="#232a35"/>
+<text x="56" y="96" font-size="14" fill="#8b96a5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">视频</text>
+<rect x="96" y="52" width="158" height="96" rx="8" fill="#070a0e" stroke="#232a35"/>
+<text x="175.0" y="80" font-size="15" fill="#d5dae2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="600" font-style="normal">split</text>
+<text x="175.0" y="106" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">视频资源</text>
+<text x="175.0" y="122" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">与字幕轨</text>
+<line x1="78" y1="100" x2="84" y2="100" stroke="#232a35" stroke-width="1.6"/>
+<path d="M 91 100 L 82 95.5 L 82 104.5 Z" fill="#232a35"/>
+<rect x="276" y="52" width="158" height="96" rx="8" fill="#070a0e" stroke="#232a35"/>
+<text x="355.0" y="80" font-size="15" fill="#d5dae2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="600" font-style="normal">transcribe</text>
+<text x="355.0" y="106" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">字幕优先，</text>
+<text x="355.0" y="122" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">否则 Whisper</text>
+<line x1="258" y1="100" x2="264" y2="100" stroke="#232a35" stroke-width="1.6"/>
+<path d="M 271 100 L 262 95.5 L 262 104.5 Z" fill="#232a35"/>
+<rect x="456" y="52" width="158" height="96" rx="8" fill="#070a0e" stroke="#232a35"/>
+<text x="535.0" y="80" font-size="15" fill="#d5dae2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="600" font-style="normal">frames</text>
+<text x="535.0" y="106" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">检测画面变化</text>
+<text x="535.0" y="122" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">（图像运算）</text>
+<line x1="438" y1="100" x2="444" y2="100" stroke="#232a35" stroke-width="1.6"/>
+<path d="M 451 100 L 442 95.5 L 442 104.5 Z" fill="#232a35"/>
+<rect x="636" y="52" width="158" height="96" rx="8" fill="#070a0e" stroke="#232a35"/>
+<text x="715.0" y="80" font-size="15" fill="#d5dae2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="600" font-style="normal">context.md</text>
+<text x="715.0" y="106" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">画面与时间</text>
+<text x="715.0" y="122" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">加对白</text>
+<line x1="618" y1="100" x2="624" y2="100" stroke="#232a35" stroke-width="1.6"/>
+<path d="M 631 100 L 622 95.5 L 622 104.5 Z" fill="#232a35"/>
+<rect x="816" y="52" width="158" height="96" rx="8" fill="#070a0e" stroke="#3ddbc8"/>
+<text x="895.0" y="80" font-size="15" fill="#3ddbc8" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="600" font-style="normal">review</text>
+<text x="895.0" y="106" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">智能体</text>
+<text x="895.0" y="122" font-size="11.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">阅读并撰写</text>
+<line x1="798" y1="100" x2="804" y2="100" stroke="#232a35" stroke-width="1.6"/>
+<path d="M 811 100 L 802 95.5 L 802 104.5 Z" fill="#232a35"/>
+<line x1="96" y1="176" x2="794" y2="176" stroke="#232a35" stroke-width="1"/>
+<text x="445.0" y="198" font-size="12.5" fill="#8b96a5" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">图像运算与文件读写，不调用模型</text>
+<line x1="816" y1="176" x2="974" y2="176" stroke="#3ddbc8" stroke-width="1"/>
+<text x="895.0" y="198" font-size="12.5" fill="#3ddbc8" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-weight="normal" font-style="normal">你的智能体</text>
+</svg>

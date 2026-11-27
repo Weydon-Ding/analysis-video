@@ -3,17 +3,15 @@
 **Convert lecture, screencast, and slide-based video into a single Markdown file an LLM
 can actually read: keyframes + timestamps + transcript, aligned screen by screen.**
 
-[![PyPI](https://img.shields.io/pypi/v/analysis-video)](https://pypi.org/project/analysis-video/)
-[![Python](https://img.shields.io/pypi/pyversions/analysis-video)](https://pypi.org/project/analysis-video/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/hwanyong/analysis-video/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Weydon-Ding/analysis-video/blob/main/LICENSE)
 
-![One section of context.md beside the two frames it points to](https://raw.githubusercontent.com/hwanyong/analysis-video/main/docs/media/context-example.png)
+![One section of context.md beside the two frames it points to](https://raw.githubusercontent.com/Weydon-Ding/analysis-video/main/docs/media/context-example.png)
 
 *One screen of the demo clip. The Markdown on the left is verbatim output; the two images
 are what its `![]()` lines point to. That board was written line by line, so the tool keeps
 both the empty board and the finished one — a cut detector alone would have kept only the
 empty one. The clip is in the repository and everything above can be rebuilt from it:
-[`examples/README.md`](https://github.com/hwanyong/analysis-video/blob/main/examples/README.md).*
+[`examples/README.md`](https://github.com/Weydon-Ding/analysis-video/blob/main/examples/README.md).*
 
 Ask Claude to analyze a YouTube video and all it gets is the subtitles — the speech, and
 nothing that was written, drawn, coded, or shown on screen. Subtitles make a good
@@ -30,7 +28,7 @@ decisions expressible through exit codes alone, absolute paths everywhere, resum
 stages.
 
 ```bash
-uvx analysis-video@latest analyze lecture.mp4
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4
 # → lecture.mp4.analysis/runs/full/context.md
 ```
 
@@ -44,14 +42,15 @@ what the content means is your AI agent's job.
 ## 63.13-87.73s
 ![](read/scene_020_t0063.13.jpg)
 ![](read/scene_021_t0087.70.jpg)
-N1 없이 커지면 BN이라는 값도 당연히 1 없이 커지게 됩니다. ...
+As n increases without bound, b_n also grows without bound...
 ```
 
 One entry = one screen. Two images means the screen's first and last appearance — for
 handwriting or progressively revealed slides, the second is the completed state. The
-transcript is distributed across screens exactly once, with nothing dropped. (The sample
-is a Korean lecture; the dialogue comes from a subtitle file when the video has a usable
-one, and otherwise from Whisper, which supports any major language.)
+transcript is distributed across screens exactly once, with nothing dropped. The sample
+uses illustrative English wording instead of the original Korean transcript. Actual
+dialogue keeps its source language, from usable subtitles or multilingual Whisper;
+the tool does not translate automatically.
 
 The links point at **downscaled reading copies** in `read/`; the full-resolution originals
 keep the same filenames in `frames/`, and `--read-long-edge` sets the copy size. This is a
@@ -86,13 +85,14 @@ timestamps you supply. You do not need to know in advance which moments matter.
 ## Install
 
 ```bash
-uvx analysis-video@latest analyze lecture.mp4   # run without installing (the npx equivalent)
-uv tool install analysis-video                  # install as a global command
-pip install analysis-video                      # install into an existing environment
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4   # run without installing (the npx equivalent)
+uv tool install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                  # install as a global command
+pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                      # install into an existing environment
 ```
 
-`@latest` is not decoration: `uvx` caches the version it resolved the first time and keeps
-running that one until told otherwise.
+These commands install from the pushed `main` branch. Update a persistent install with
+`uv tool upgrade analysis-video`. For one-off runs, add `--refresh` to `uvx`
+to check the branch again. Replace `main` with a commit SHA to pin a revision.
 
 **No ffmpeg installation required** — decoding uses PyAV, which ships its own binaries.
 
@@ -112,9 +112,9 @@ you name a subtitle yourself with `--transcript FILE` | **base install** |
 has no usable subtitle anywhere | **`analysis-video[stt]`** |
 
 ```bash
-uvx 'analysis-video[stt]@latest' analyze lecture.mp4
-uv tool install 'analysis-video[stt]'
-pip install 'analysis-video[stt]'
+uvx --from "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4
+uv tool install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
+pip install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
 ```
 
 Starting without the extra costs you nothing: `analysis-video doctor` reports the missing
@@ -127,22 +127,21 @@ and it gives a better transcript than whisper would have.
 
 ### Install from the repository
 
-The package resolves from a Git URL as well as from the index — useful before a release is
-published, or to run a fix that is on `main` but not yet on PyPI. Two packages share the
-repository, so the subdirectory has to be named:
+Install from the pushed `main` branch. Two packages share the repository, so the
+subdirectory has to be named:
 
 ```bash
-uvx --from 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core' \
+uvx --from 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' \
     analysis-video analyze lecture.mp4
-uv tool install 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core'
-pip install 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core'
+uv tool install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
+pip install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
 ```
 
 With the extra, the URL becomes a PEP 508 direct reference (the extra goes on the name, not
 on the URL) — this form works in `uvx --from`, `uv pip install`, and `pip install` alike:
 
 ```bash
-pip install 'analysis-video[stt] @ git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core'
+pip install 'analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
 ```
 
 ## Usage
@@ -208,7 +207,7 @@ which alone was 1.92MB/min; the reading copies add 0.55MB/min.) On a measured sa
 ## Use it from an AI agent
 
 ```bash
-uvx analysis-video@latest install-skill
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video install-skill
 ```
 
 Installs a short Claude Code personal skill at `~/.claude/skills/analysis-video/`,
@@ -504,21 +503,21 @@ Stated plainly rather than hidden — all of these are upstream wheel-availabili
 ## Optional extras
 
 ```bash
-pip install 'analysis-video[stt]'           # speech recognition — see the Install section
-pip install 'analysis-video[viz]'           # debug-report graphs (matplotlib)
-pip install 'analysis-video[cuda]'          # NVIDIA GPU runtime (driver is all you need); implies [stt]
-pip install 'analysis-video[stt-fwhisper]'  # faster-whisper on Apple Silicon, for cross-checking
+pip install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"           # speech recognition — see the Install section
+pip install "analysis-video[viz] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"           # debug-report graphs (matplotlib)
+pip install "analysis-video[cuda] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"          # NVIDIA GPU runtime (driver is all you need); implies [stt]
+pip install "analysis-video[stt-fwhisper] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"  # faster-whisper on Apple Silicon, for cross-checking
 ```
 
 A companion debugging GUI is published separately as
-[`analysis-video-gui`](https://pypi.org/project/analysis-video-gui/) with an independent
+[`analysis-video-gui`](https://github.com/Weydon-Ding/analysis-video/tree/main/packages/gui) with an independent
 version, so installing this CLI never pulls in Qt.
 
 ## Links
 
-- **Source & issues**: https://github.com/hwanyong/analysis-video
-- **한국어 문서**: https://github.com/hwanyong/analysis-video/blob/main/README.ko.md
-- **Changelog**: https://github.com/hwanyong/analysis-video/blob/main/CHANGELOG.md
+- **Source & issues**: https://github.com/Weydon-Ding/analysis-video
+- **简体中文文档**: https://github.com/Weydon-Ding/analysis-video/blob/main/README.zh.md
+- **Changelog**: https://github.com/Weydon-Ding/analysis-video/blob/main/CHANGELOG.md
 
 ## License
 

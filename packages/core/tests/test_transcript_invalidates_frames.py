@@ -1,14 +1,4 @@
-"""전사가 다시 쓰이면 frames는 미완료로 돌아가야 한다.
-
-화면에 붙은 대사는 runs/*/metadata.json과 context.md에 **복사되어** 산다
-(align.attach_dialogue가 프레임마다 그 구간의 문장을 박아 넣는다). 전사만 다시
-하고 frames를 그대로 두면 그 복사본은 옛 대사인 채로 남아, AI가 읽는 산출물과
-transcript.json이 서로 다른 말을 한다. 어긋남은 어디에도 표시되지 않으므로
-아무도 눈치채지 못한다 — 그래서 파일이 아니라 state로 강제한다.
-
-반대로 **재사용된 전사**는 아무것도 무효화하지 않아야 한다. 매 실행마다 frames를
-지우면 이어하기(타임아웃 재실행 = 같은 명령)가 성립하지 않는다.
-"""
+"""转录重写后须使 frames 失效，强制重建 metadata/context 中复制的对白；仅复用转录不能使 frames 失效，否则无法幂等续跑。"""
 import json
 from pathlib import Path
 
@@ -18,18 +8,14 @@ from analysis_video.errors import EXIT_ORDER, CliError
 
 
 def _analysis_with_frames(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
-    """split·transcribe·frames가 모두 끝난 분석 디렉터리.
-
-    오디오가 없는 영상(has_audio=False)으로 둔 이유: 전사 사다리가 빈 전사에서 끝나
-    whisper도 자막 파서도 타지 않는다 — 이 시험이 보는 것은 "전사를 다시 썼는가"
-    하나뿐이다."""
+    """构造三个阶段均完成且无音轨的目录，只验证转录是否重写，不触发真实 STT 或字幕解析。"""
     video = tmp_path / "lecture.mkv"
     video.write_bytes(b"video")
     out_dir = tmp_path / "lecture.mkv.analysis"
 
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
-    state["source"]["subtitle"] = None   # 자막 없이 전사했다는 기록
+    state["source"]["subtitle"] = None   # 记录此前没有字幕。
     manifest.mark_done(state, "split", {"has_audio": False,
                                         "video": str(out_dir / "video.mkv"),
                                         "subtitles": []})
@@ -56,25 +42,23 @@ def test_rewriting_the_transcript_reopens_frames(tmp_path, monkeypatch):
 
     assert result["skipped"] is False
     assert not manifest.is_done(manifest.load_state(out_dir), "frames"), \
-        "옛 대사가 붙은 화면 산출물을 완료로 남기면 아무도 어긋남을 모른다"
+        "旧对白产物不能仍标记完成，否则无法发现不一致"
 
 
 def test_the_reopened_frames_stage_tells_the_caller_to_rerun_it(tmp_path, monkeypatch):
-    """무효화는 그 자체로 끝이 아니라 다음 실행의 안내로 이어져야 한다 —
-    frame --at은 옛 metadata.json을 읽는 대신 순서 위반으로 멈춘다."""
+    """失效后 frame --at 应提示阶段顺序，不能读取旧 metadata。"""
     video, out_dir = _analysis_with_frames(tmp_path, monkeypatch)
     _transcribe(video, out_dir, force=True)
 
     with pytest.raises(CliError) as e:
-        cli.run_frame_at(video, out_dir, 10.0, "확인")
+        cli.run_frame_at(video, out_dir, 10.0, "检查")
 
     assert e.value.code == EXIT_ORDER and e.value.kind == "stage-order"
     assert "frames" in e.value.hint
 
 
 def test_reusing_the_transcript_leaves_frames_alone(tmp_path, monkeypatch):
-    """--force 없이 다시 부르는 것은 이어하기다. 여기서 frames가 지워지면
-    같은 명령의 재실행이 끝난 일을 되돌리는 셈이 된다."""
+    """无 force 重跑是续接，不能清除已完成 frames。"""
     video, out_dir = _analysis_with_frames(tmp_path, monkeypatch)
 
     result = _transcribe(video, out_dir)
@@ -84,13 +68,12 @@ def test_reusing_the_transcript_leaves_frames_alone(tmp_path, monkeypatch):
 
 
 def test_a_changed_subtitle_also_reopens_frames(tmp_path, monkeypatch):
-    """--force 말고 자막 교체로 다시 전사되는 길도 같은 무효화를 거쳐야 한다 —
-    무효화가 --force에만 붙어 있으면 자동 재전사가 조용히 옛 대사를 남긴다."""
+    """字幕变化自动重转录也须使 frames 失效，不只处理 force。"""
     video, out_dir = _analysis_with_frames(tmp_path, monkeypatch)
-    # 큐 수·커버리지 하한(stt.subtitles)을 넘겨야 채택된다 — 60초를 6개로 덮는다
+    # 六句覆盖 60 秒，满足字幕采纳下限。
     srt = tmp_path / "lecture.srt"
     srt.write_text("\n".join(
-        f"{i + 1}\n00:00:{i * 10:02d},000 --> 00:00:{i * 10 + 9:02d},000\n{i + 1}번째 문장\n"
+        f"{i + 1}\n00:00:{i * 10:02d},000 --> 00:00:{i * 10 + 9:02d},000\n{i + 1}\ubc88\uc9f8 \ubb38\uc7a5\n"
         for i in range(6)), encoding="utf-8")
 
     result = _transcribe(video, out_dir)
@@ -98,4 +81,4 @@ def test_a_changed_subtitle_also_reopens_frames(tmp_path, monkeypatch):
     assert result["skipped"] is False and result["source_kind"] == "sidecar"
     assert not manifest.is_done(manifest.load_state(out_dir), "frames")
     notes = json.loads((out_dir / "transcript.json").read_text(encoding="utf-8"))
-    assert any("자막이 바뀌어" in n for n in notes["source"]["notes"])
+    assert any("字幕发生变化" in n for n in notes["source"]["notes"])

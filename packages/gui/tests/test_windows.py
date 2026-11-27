@@ -1,4 +1,4 @@
-"""창 수명주기·동기·단축키 회귀 테스트."""
+"""窗口生命周期、同步及快捷键回归。"""
 import gc
 import weakref
 
@@ -17,7 +17,7 @@ ALL_WINDOWS = [wid for wid, _ in REGISTRY]
 
 
 class _ClickEvent:
-    """pyqtgraph 씬 클릭 이벤트 대역 — QTest로는 뷰박스 좌표를 지정할 수 없다."""
+    """模拟 pyqtgraph 场景点击，QTest 无法直接指定 ViewBox 坐标。"""
 
     def __init__(self, timeline, t, modifiers):
         from PySide6.QtCore import QPointF
@@ -35,7 +35,7 @@ class _ClickEvent:
 
 
 class _FakeWheel:
-    """pyqtgraph 휠 이벤트 대역 — QTest에는 휠 시뮬레이터가 없다."""
+    """模拟 pyqtgraph 滚轮，QTest 无直接滚轮模拟器。"""
 
     def __init__(self, delta, viewbox, t):
         import pyqtgraph as pg
@@ -58,13 +58,13 @@ def _send(app, target, key, mods=Qt.KeyboardModifier.NoModifier):
 
 
 def _hangul(key, mods=Qt.KeyboardModifier.NoModifier, type_=QKeyEvent.Type.KeyPress):
-    """한글 입력원에서 `key` 자리를 누른 이벤트 — 문자는 자모로 온다."""
+    """合成韩语输入法下按指定物理键、返回韩文字母的事件。"""
     from analysis_video_gui.keys import NATIVE_FIELD, NATIVE_KEYCODES
 
     code = next(c for c, k in NATIVE_KEYCODES.items() if k == key)
     scan = code if NATIVE_FIELD == "nativeScanCode" else 0
     virt = code if NATIVE_FIELD == "nativeVirtualKey" else 0
-    return QKeyEvent(type_, 0x314F, mods, scan, virt, 0, "ㅏ", False, 1)
+    return QKeyEvent(type_, 0x314F, mods, scan, virt, 0, "\u314f", False, 1)
 
 
 def test_all_windows_open_and_sync(analyzed, qapp, pump):
@@ -85,30 +85,21 @@ def test_all_windows_open_and_sync(analyzed, qapp, pump):
 
 
 def test_hub_is_neither_globally_topmost_nor_a_tool_window(analyzed, qapp):
-    """허브의 "위"는 이 앱 안에서만이다 — 전역 최상위·Tool 창으로 되돌아가지 못하게 막는다.
-
-    `WindowStaysOnTopHint`는 이 앱이 비활성일 때도 브라우저·에디터 위에 남고,
-    `Qt.Tool`은 macOS에서 NSPanel이 되어 앱 비활성 시 통째로 숨거나(기본) 숨김을
-    끄면 다른 앱 위로 뜬다. 둘 다 눈으로 보기 전에는 티가 안 나는 회귀라 플래그
-    자체를 못박는다."""
+    """控制中心仅在本应用内置前，不能退回全局置顶或 Tool 窗口；直接验证窗口标志。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
         flags = HubWindow(session).windowFlags()
         assert not (flags & Qt.WindowType.WindowStaysOnTopHint), \
-            "전역 최상위는 다른 앱 위로도 뜬다"
+            "全局置顶会遮挡其他应用"
         assert int(flags & Qt.WindowType.WindowType_Mask) == int(Qt.WindowType.Window), \
-            "허브는 평범한 최상위 창이어야 한다(Tool/Dialog 아님)"
+            "控制中心应为普通顶层窗口，不是 Tool 或 Dialog"
     finally:
         session.engine.shutdown()
 
 
 def test_hub_rides_above_siblings_without_taking_focus(analyzed, qapp, pump):
-    """허브는 형제 창이 앞으로 나올 때마다 따라 올라오되 포커스는 건드리지 않는다.
-
-    `raise_`/`activateWindow`를 가로채 확인한다 — 오프스크린에서는 실제 창 순서를
-    볼 수 없고, 여기서 못박을 것은 "언제 올리고 언제 올리지 않는가"라는 판단
-    자체이기 때문이다. 실제로 위에 뜨는지는 사람이 눈으로 확인할 몫."""
+    """拦截 raise_ 与 activateWindow，验证何时抬升且不抢焦点；离屏测试不能验证实际桌面堆叠。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     hub = HubWindow(session)
@@ -120,72 +111,66 @@ def test_hub_rides_above_siblings_without_taking_focus(analyzed, qapp, pump):
     try:
         player = session.open_window("player")
         pump(0.5)
-        assert raised, "창이 새로 열리면 허브가 그 위로 올라와야 한다"
+        assert raised, "新兄弟窗口打开后控制中心应置于其上"
 
         raised.clear()
         qapp.focusWindowChanged.emit(player.windowHandle())
-        assert raised == ["raise"], "형제 창이 포커스를 잡으면 허브가 올라온다"
-        assert not activated, "포커스를 훔치면 스크럽·타이핑 도중 창을 못 쓴다"
+        assert raised == ["raise"], "兄弟窗口获得焦点时抬升控制中心"
+        assert not activated, "不能抢焦点打断拖动或输入"
 
-        # 포커스가 다른 앱으로 넘어감(None) — 여기서 올리면 브라우저 위로 튀어나온다
+        # 焦点转到其他应用时为 None，不得抬升控制中心。
         raised.clear()
         qapp.focusWindowChanged.emit(None)
-        assert not raised, "다른 앱으로 나갈 때 올리면 시스템 전역 최상위와 같아진다"
+        assert not raised, "切到其他应用时不得抬升"
 
-        # 허브 자신 → 다시 올리지 않는다. 재진입(올림 → 포커스 변화 → 올림)이
-        # 성립하지 않는다는 뜻이라 별도의 재귀 방지 장치가 필요 없다.
+        # 控制中心自身不触发再次抬升，避免递归。
         qapp.focusWindowChanged.emit(hub.windowHandle())
         assert not raised
 
-        # 세션 장부에 없는 창 = 모달 도움말·콤보박스 팝업 — 덮으면 안 된다
+        # 未登记的模态和弹出窗口不能被遮挡。
         stranger = QWidget()
         stranger.show()
         pump(0.2)
         qapp.focusWindowChanged.emit(stranger.windowHandle())
-        assert not raised, "앱 모달을 덮으면 클릭이 막혀 아무것도 못 하게 된다"
+        assert not raised, "不能遮挡应用模态框"
         stranger.close()
 
-        # 닫힌 허브에 앱 수명 시그널이 계속 배달되면 파괴된 위젯을 건드리게 된다.
-        # shutdown은 대역으로 둔다 — 여기서 QApplication.quit()이 돌면 테스트
-        # 프로세스가 공유하는 앱 객체가 끝난다.
+        # 关闭后断开应用级信号；模拟 shutdown，避免退出共享 QApplication。
         session.shutdown = lambda: None
         hub.close()
         raised.clear()
         qapp.focusWindowChanged.emit(player.windowHandle())
-        assert not raised, "닫힌 허브가 포커스 변경을 계속 받으면 안 된다"
+        assert not raised, "关闭后不应继续接收焦点变化"
     finally:
         session.engine.shutdown()
 
 
 def test_images_resolve_against_the_analysis_unit(analyzed, qapp, pump):
-    """metadata의 image는 **단위 디렉토리** 기준 상대경로다. 루트 기준으로 풀면
-    파일이 하나도 안 잡혀 모든 창이 조용히 '이미지 파일 없음'만 띄운다 —
-    창은 정상으로 보이고 테스트도 통과하므로, 경로가 실제로 풀리는지를 여기서 못박는다."""
+    """图片路径相对当前分析单位，不是视频根目录；验证真实文件可解析，避免所有窗口静默显示缺图。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
-        assert session.out_dir == session.store.out_dir, "이미지 기준은 단위 디렉토리"
+        assert session.out_dir == session.store.out_dir, "图片路径基准为分析单位目录"
         frames = session.store.frames
-        assert frames, "픽스처가 프레임을 하나도 안 뽑았다 — 테스트가 무의미해진다"
+        assert frames, "测试未产生任何帧，无法验证"
         for f in frames:
             assert (session.out_dir / f["image"]).exists(), \
-                f"{f['image']}가 {session.out_dir} 기준으로 풀리지 않는다"
+                f"无法从 {session.out_dir} 解析图片 {f['image']}"
 
         fs = session.open_window("frame_sync")
         gal = session.open_window("gallery")
         session.engine.seek(frames[-1]["time"])
         pump(1.0)
         assert fs._image.pixmap() and not fs._image.pixmap().isNull(), \
-            "프레임 싱크가 그림 대신 안내 문구를 띄우고 있다"
+            "帧同步显示提示而非实际图片"
         assert gal._list.count() >= len(frames)
-        assert not gal._list.item(0).icon().isNull(), "갤러리 썸네일이 비었다"
+        assert not gal._list.item(0).icon().isNull(), "图库缩略图为空"
     finally:
         session.engine.shutdown()
 
 
 def test_out_dir_follows_unit_switch(analyzed, qapp):
-    """단위를 갈아타면 이미지가 있는 곳도 같이 바뀐다 — 세션이 경로를 스냅샷으로
-    들고 있으면 전환 후 이전 단위의 그림을 찾다가 전부 놓친다."""
+    """切换单位后动态更新图片目录，不能继续使用旧路径快照。"""
     from analysis_video import cli
 
     video, out_dir = analyzed
@@ -193,7 +178,7 @@ def test_out_dir_follows_unit_switch(analyzed, qapp):
     session = Session(video, out_dir)
     try:
         names = [e["name"] for e in session.store.available_units()]
-        assert len(names) == 2, f"단위가 둘이어야 한다: {names}"
+        assert len(names) == 2, f"应有两个单位：{names}"
         other = next(n for n in names if n != session.store.unit)
         session.set_unit(other)
         assert session.out_dir == out_dir / "runs" / other
@@ -204,7 +189,7 @@ def test_out_dir_follows_unit_switch(analyzed, qapp):
 
 
 def test_closed_window_signals_are_disconnected(analyzed, qapp, pump):
-    """닫힌 창이 세션 수명 시그널을 계속 받으면 RuntimeError가 쏟아지고 객체가 샌다."""
+    """已关闭窗口不得继续接收 Session 信号，避免异常与泄漏。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -224,7 +209,7 @@ def test_closed_window_signals_are_disconnected(analyzed, qapp, pump):
         session.engine.pause()
 
         gc.collect()
-        assert all(r() is None for r in refs), "닫힌 창이 누수되면 안 된다"
+        assert all(r() is None for r in refs), "关闭窗口后不能泄漏对象"
     finally:
         session.engine.shutdown()
 
@@ -238,26 +223,26 @@ def test_global_shortcuts(analyzed, qapp, pump):
         pump(0.8)
         target = session.windows["timeline"]
 
-        # 비교 창의 스핀박스가 포커스를 잡아도 전역 단축키는 살아 있어야 한다
+        # 非活动比较窗输入控件不能阻断其他窗口快捷键。
         _send(qapp, target, Qt.Key.Key_Space)
         assert session.engine.playing
         _send(qapp, target, Qt.Key.Key_Space)
         assert not session.engine.playing
 
-        # Shift+구두점은 Key_Less/Key_Greater로 전달된다 — 대표 키로 접혀야 한다
+        # Shift 标点事件须归一到基本键。
         base = session.engine.rate
         _send(qapp, target, Qt.Key.Key_Greater, Qt.KeyboardModifier.ShiftModifier)
         assert session.engine.rate > base
         _send(qapp, target, Qt.Key.Key_Less, Qt.KeyboardModifier.ShiftModifier)
         assert session.engine.rate == base
 
-        # Ctrl/⌘ 조합은 앱·OS 몫 — 가로채지 않는다
+        # Ctrl/Command 组合留给应用和系统。
         pos = session.engine.position()
         _send(qapp, target, Qt.Key.Key_L, Qt.KeyboardModifier.ControlModifier)
         pump(0.2)
         assert abs(session.engine.position() - pos) < 1.0
 
-        # N: 다음 채택 프레임으로 점프
+        # N 跳到下一采纳帧。
         session.engine.seek(0.0)
         pump(0.4)
         _send(qapp, target, Qt.Key.Key_N)
@@ -268,12 +253,7 @@ def test_global_shortcuts(analyzed, qapp, pump):
 
 
 def test_shortcuts_survive_a_hangul_input_source(analyzed, qapp, pump):
-    """입력원이 한글이어도 **같은 자리는 같은 동작**이어야 한다.
-
-    한글 입력에서 K를 누르면 OS는 Key_K가 아니라 자모('ㅏ')를 실어 보낸다.
-    문자로 비교하던 예전 라우터는 영문 입력일 때만 동작했다 — 사용자가 글을
-    쓰다 돌아오면 단축키가 통째로 죽는, 눈에 잘 안 띄는 회귀다.
-    """
+    """非拉丁输入下同一物理位置仍执行同一快捷键，避免从文字编辑返回后快捷键失效。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -283,7 +263,7 @@ def test_shortcuts_survive_a_hangul_input_source(analyzed, qapp, pump):
 
         qapp.sendEvent(tl, _hangul(Qt.Key.Key_K))
         qapp.processEvents()
-        assert session.engine.playing, "한글 입력에서도 K는 재생/정지여야 한다"
+        assert session.engine.playing, "韩语输入时 K 仍须播放或暂停"
         qapp.sendEvent(tl, _hangul(Qt.Key.Key_K))
         qapp.processEvents()
         assert not session.engine.playing
@@ -292,15 +272,15 @@ def test_shortcuts_survive_a_hangul_input_source(analyzed, qapp, pump):
         qapp.sendEvent(tl, _hangul(Qt.Key.Key_Period,
                                    Qt.KeyboardModifier.ShiftModifier))
         qapp.processEvents()
-        assert session.engine.rate > base, "⇧.(배속 올림)이 한글에서 죽었다"
+        assert session.engine.rate > base, "韩语输入时 Shift+. 调速失效"
 
         session.engine.seek(0.0)
         pump(0.4)
         qapp.sendEvent(tl, _hangul(Qt.Key.Key_N))
         pump(0.3)
-        assert session.engine.position() > 0.0, "N(다음 채택 프레임)이 한글에서 죽었다"
+        assert session.engine.position() > 0.0, "韩语输入时 N 跳转失效"
 
-        # 창 문맥 전용 키(도구 전환)도 같은 규칙을 따른다
+        # 窗口上下文工具快捷键遵循相同规则。
         assert tl.handle_shortcut(_hangul(Qt.Key.Key_Z))
         assert tl.effective_tool() == "zoom"
         assert tl.handle_shortcut(_hangul(Qt.Key.Key_V))
@@ -310,12 +290,7 @@ def test_shortcuts_survive_a_hangul_input_source(analyzed, qapp, pump):
 
 
 def test_help_needs_shift_because_it_is_documented_as_question_mark(analyzed, qapp, pump):
-    """도움말은 ⇧/(=?)에서만 열린다 — 맨 `/`는 가로채지도 않는다.
-
-    `?`는 Shift 변형이라 라우터 안에서 대표 키 `/`로 접힌다. 접은 뒤 Shift를
-    다시 요구하지 않으면 맨 `/`에도 모달이 뜬다. 실제로 여는 대신 호출 여부만
-    본다 — `show_shortcut_help`는 `QMessageBox.exec()`로 막힌다.
-    """
+    """帮助仅由 Shift+/ 打开，普通斜杠不拦截；只验证调用，不实际打开阻塞模态框。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -327,12 +302,12 @@ def test_help_needs_shift_because_it_is_documented_as_question_mark(analyzed, qa
         session.show_shortcut_help = lambda: calls.append(1)
 
         _send(qapp, target, Qt.Key.Key_Slash)
-        assert not calls, "맨 /로는 열리지 않아야 한다"
+        assert not calls, "普通斜杠不能打开帮助"
 
         _send(qapp, target, Qt.Key.Key_Question, Qt.KeyboardModifier.ShiftModifier)
-        assert len(calls) == 1, "⇧/(=?)로는 열려야 한다"
+        assert len(calls) == 1, "Shift+/ 应打开帮助"
 
-        # 한글 입력이어도 마찬가지 — `/`는 자리로, Shift는 수식키로 판정된다
+        # 韩语输入同样按斜杠物理键及 Shift 修饰状态判断。
         qapp.sendEvent(target, _hangul(Qt.Key.Key_Slash,
                                        Qt.KeyboardModifier.ShiftModifier))
         qapp.processEvents()
@@ -342,18 +317,7 @@ def test_help_needs_shift_because_it_is_documented_as_question_mark(analyzed, qa
 
 
 def test_only_text_inputs_keep_the_input_method_on(analyzed, qapp, pump):
-    """텍스트 입력 위젯이 아니면 입력기가 꺼져 있어야 한다.
-
-    macOS는 포커스 위젯이 `WA_InputMethodEnabled`이면 키를 IME에 먼저 넘기고,
-    한글 IME는 자모 조합을 시작하며 그것을 삼킨다 — 전역 단축키 라우터는
-    이벤트를 **아예 못 받는다**. 자리 기준 판정(`physical_key`)으로는 못 고치는
-    경로다.
-
-    지금 쓰는 위젯들은 이 조건을 저절로 만족한다(QListWidget·QTableWidget은
-    입력기를 켜지 않는다). 보장이 아니라 우연이라 여기서 못박는다 — 맨
-    QListView나 QTextBrowser를 하나 넣으면 그 창에 포커스가 있는 동안만
-    단축키가 죽는, 재현 조건이 까다로운 회귀가 생긴다.
-    """
+    """非文本输入控件不能启用 IME，否则 macOS 会先吞掉事件，物理键回退也无效。测试固定此控件属性约束。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -361,8 +325,7 @@ def test_only_text_inputs_keep_the_input_method_on(analyzed, qapp, pump):
             session.open_window(wid)
         pump(1.0)
 
-        # 이 세션의 창들만 본다 — allWidgets()는 앱 전역이라 앞 테스트가 남긴
-        # 위젯(콤보 팝업 등)까지 딸려 오고, 팝업은 애초에 라우터가 양보한다.
+        # 仅检查当前会话窗口，忽略其他测试残留的弹出控件。
         mine = {w.window() for w in session.windows.values()}
         q = Qt.InputMethodQuery.ImEnabled | Qt.InputMethodQuery.ImHints
         offenders = set()
@@ -372,19 +335,19 @@ def test_only_text_inputs_keep_the_input_method_on(analyzed, qapp, pump):
             if not w.testAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled):
                 continue
             if w.focusPolicy() == Qt.FocusPolicy.NoFocus:
-                continue          # 포커스를 못 잡으면 IME로 갈 일도 없다
-            ev = QInputMethodQueryEvent(q)   # qnsview가 IME 위임을 정할 때와 같은 질의
+                continue          # 无法获得焦点的控件不会触发 IME。
+            ev = QInputMethodQueryEvent(q)   # 使用与 qnsview 决定 IME 委派相同的查询。
             qapp.sendEvent(w, ev)
             if ev.value(Qt.InputMethodQuery.ImEnabled):
                 offenders.add(f"{type(w).__name__} in {type(w.window()).__name__}")
         assert not offenders, \
-            f"입력기를 켜 둔 비-입력 위젯: {sorted(offenders)} — 한글에서 단축키가 먹힌다"
+            f"非输入控件启用了 IME：{sorted(offenders)}，会吞掉非拉丁快捷键"
     finally:
         session.engine.shutdown()
 
 
 def test_player_slider_scrubs_from_click_point(analyzed, qapp, pump):
-    """누른 지점이 곧 위치이고(페이지 스텝이 아니라), 끄는 동안 화면이 따라온다."""
+    """点击即定位而非分页，拖动时画面跟随。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -402,14 +365,14 @@ def test_player_slider_scrubs_from_click_point(analyzed, qapp, pump):
         QTest.mousePress(sl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                          QPoint(int(w * 0.3), y))
         pump(0.2)
-        assert e.scrubbing, "누르는 순간 스크럽이 시작된다"
+        assert e.scrubbing, "按下时立即开始预览"
         assert abs(e.position() - e.duration * 0.3) < e.duration * 0.06, \
-            "누른 지점으로 잡혀야 한다 — 페이지 스텝이면 거의 움직이지 않는다"
+            "应定位点击处，不能仅分页移动"
 
         for f in (0.4, 0.5, 0.6, 0.7, 0.8):
             QTest.mouseMove(sl, QPoint(int(w * f), y))
             pump(0.12)
-        assert len(frames) >= 3, "드래그 도중 프레임이 갱신되어야 한다"
+        assert len(frames) >= 3, "拖动中须更新画面"
 
         QTest.mouseRelease(sl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                            QPoint(int(w * 0.8), y))
@@ -421,7 +384,7 @@ def test_player_slider_scrubs_from_click_point(analyzed, qapp, pump):
 
 
 def test_timeline_tools_and_zoom(analyzed, qapp, pump):
-    """도구가 드래그의 의미를 바꾸고, 배율 조작이 실제 보이는 구간을 바꾼다."""
+    """工具决定拖动含义，缩放控制实际可见范围。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -430,23 +393,23 @@ def test_timeline_tools_and_zoom(analyzed, qapp, pump):
         tl = session.windows["timeline"]
         vb = tl._pw.getViewBox()
 
-        # 기본은 스크럽 — 뷰박스 드래그(팬)를 꺼야 드래그가 재생 위치로 간다
+        # 默认预览需关闭 ViewBox 自带平移，使拖动改变播放位置。
         assert tl.effective_tool() == "scrub"
         assert vb.state["mouseEnabled"] == [False, False]
 
         tl.set_tool("pan")
-        assert vb.state["mouseEnabled"] == [True, True], "이동은 상하좌우 모두"
+        assert vb.state["mouseEnabled"] == [True, True], "平移支持上下左右"
         assert vb.state["mouseMode"] == vb.PanMode
         tl.set_tool("zoom")
         assert vb.state["mouseMode"] == vb.RectMode
         tl.set_tool("scrub")
 
-        # 배율: 확대하면 보이는 폭이 줄고, 전체 보기로 되돌아온다
+        # 放大缩小可见时间宽度，全览恢复全视频。
         tl.set_zoom(4.0, center=session.store.duration / 2)
         pump(0.2)
         (x0, x1), _ = vb.viewRange()
         assert abs((x1 - x0) - session.store.duration / 4) < session.store.duration * 0.05
-        assert tl._zoom_slider.value() > 0, "슬라이더가 현재 배율을 반영해야 한다"
+        assert tl._zoom_slider.value() > 0, "滑块须反映当前缩放"
 
         tl.fit_all()
         pump(0.2)
@@ -454,29 +417,28 @@ def test_timeline_tools_and_zoom(analyzed, qapp, pump):
         assert abs((x1 - x0) - session.store.duration) < session.store.duration * 0.05
         assert tl._zoom_slider.value() == 0
 
-        # 슬라이더 조작 → 뷰 범위 변경 (되먹임 루프 없이)
+        # 滑块改变视图范围且无反馈循环。
         tl._zoom_slider.setValue(tl._zoom_slider.maximum())
         pump(0.2)
         (x0, x1), _ = vb.viewRange()
         assert x1 - x0 < session.store.duration / 2
 
-        # 휠 줌은 뷰박스 마우스를 끈 스크럽 도구에서도 살아 있어야 하고,
-        # 위로 굴리면 확대(= 배율 증가)여야 한다
+        # 预览工具中滚轮缩放仍可用，向上滚动增加放大倍数。
         tl.fit_all()
         pump(0.2)
         before = tl._zoom_now()
         vb.wheelEvent(_FakeWheel(120, vb, session.store.duration / 2))
         pump(0.2)
-        assert tl._zoom_now() > before, "휠 업 = 확대"
+        assert tl._zoom_now() > before, "滚轮向上应放大"
         vb.wheelEvent(_FakeWheel(-240, vb, session.store.duration / 2))
         pump(0.2)
-        assert tl._zoom_now() <= before + 1e-6, "휠 다운 = 축소"
+        assert tl._zoom_now() <= before + 1e-6, "滚轮向下应缩小"
     finally:
         session.engine.shutdown()
 
 
 def test_timeline_space_hold_pans_but_tap_toggles(analyzed, qapp, pump):
-    """Space는 홀드하면 임시 이동, 끌지 않고 떼면 평소대로 재생/정지."""
+    """Space 按住临时平移，未拖动的轻按则切换播放。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -490,13 +452,13 @@ def test_timeline_space_hold_pans_but_tap_toggles(analyzed, qapp, pump):
 
         was = session.engine.playing
         tl.handle_shortcut(press)
-        assert tl.effective_tool() == "pan", "홀드 중에는 도구와 무관하게 이동"
-        tl.note_pan()                        # 실제로 끌었다
+        assert tl.effective_tool() == "pan", "按住 Space 时任何工具都临时平移"
+        tl.note_pan()                        # 实际发生拖动。
         tl.handle_shortcut(release)
         assert tl.effective_tool() == "scrub"
-        assert session.engine.playing == was, "끈 뒤 뗌은 재생을 건드리지 않는다"
+        assert session.engine.playing == was, "拖动后释放不切换播放"
 
-        tl.handle_shortcut(press)            # 끌지 않은 탭
+        tl.handle_shortcut(press)            # 未拖动的轻按。
         tl.handle_shortcut(release)
         pump(0.2)
         assert session.engine.playing != was
@@ -512,14 +474,14 @@ def test_flag_dedupe_and_metrics(analyzed, qapp, pump):
         session.engine.seek(3.0)
         pump(0.4)
         for _ in range(5):
-            session.flags.add(session.engine.position())  # F 연타
+            session.flags.add(session.engine.position())  # 连续按 F。
         assert len(session.flags.flags) == 1
     finally:
         session.engine.shutdown()
 
 
 def test_flag_toggle_and_timeline_delete(analyzed, qapp, pump):
-    """만든 자리에서 취소되어야 한다 — 기입은 F/타임라인, 취소는 다른 창이면 막힌 것."""
+    """标记可在原位置撤销，无需切换其他窗口。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -529,14 +491,14 @@ def test_flag_toggle_and_timeline_delete(analyzed, qapp, pump):
 
         assert session.flags.toggle(3.0) is True
         assert session.flags.times() == [3.0]
-        assert session.flags.toggle(3.05) is False, "같은 자리 재입력은 취소"
+        assert session.flags.toggle(3.05) is False, "同位置再次标记应取消"
         assert session.flags.times() == []
 
         session.flags.toggle(2.0, "a")
         session.flags.toggle(5.0, "b")
         pump(0.3)
 
-        # 타임라인 ⇧클릭 = 그 자리 플래그 삭제 / 맨클릭 = seek
+        # 时间线 Shift 点击删除标记，普通点击 seek。
         tl._on_click(_ClickEvent(tl, 5.02, Qt.KeyboardModifier.ShiftModifier))
         pump(0.3)
         assert session.flags.times() == [2.0]
@@ -544,13 +506,13 @@ def test_flag_toggle_and_timeline_delete(analyzed, qapp, pump):
         tl._on_click(_ClickEvent(tl, 6.0, Qt.KeyboardModifier.NoModifier))
         pump(0.5)
         assert abs(session.engine.position() - 6.0) < 0.5
-        assert session.flags.times() == [2.0], "맨클릭은 플래그를 지우지 않는다"
+        assert session.flags.times() == [2.0], "普通点击不删除标记"
     finally:
         session.engine.shutdown()
 
 
 def test_mark_traversal_and_viewport_follow(analyzed, qapp, pump):
-    """↓/↑는 켜 둔 종류를 섞어 정확히 착지하고, 확대 상태에서도 커서를 놓치지 않는다."""
+    """上下键准确跳转启用类型的最近标记，放大时视图跟随光标。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -558,7 +520,7 @@ def test_mark_traversal_and_viewport_follow(analyzed, qapp, pump):
         pump(0.6)
         tl = session.windows["timeline"]
         frames = session.store.mark_times("frame")
-        assert len(frames) >= 3, "합성 영상에서 프레임이 여러 개 나와야 의미가 있다"
+        assert len(frames) >= 3, "合成视频须产生多个帧才能有效验证"
 
         session.engine.seek(0.0)
         pump(0.4)
@@ -566,19 +528,19 @@ def test_mark_traversal_and_viewport_follow(analyzed, qapp, pump):
         session.markJumped.connect(lambda k, d: jumped.append((k, d)))
 
         t1 = session.jump_mark(forward=True)
-        assert t1 in frames, "정확히 마크에 착지"
+        assert t1 in frames, "准确跳到标记"
         t2 = session.jump_mark(forward=True)
-        assert t2 is not None and t2 > t1, "다음 마크로 전진"
-        assert session.jump_mark(forward=False) == t1, "뒤로 = 직전 마크"
+        assert t2 is not None and t2 > t1, "前进到下一标记"
+        assert session.jump_mark(forward=False) == t1, "后退到上一标记"
         assert len(jumped) == 3 and all("/" in d for _k, d in jumped), \
-            "무엇으로 왔는지 설명이 나와야 한다"
+            "应说明跳转到哪种标记"
 
-        # 필터를 전부 끄면 갈 곳이 없다
+        # 全部过滤关闭后无跳转目标。
         for kind in list(session.traverse):
             session.set_traverse(kind, False)
         assert session.jump_mark(forward=True) is None
 
-        # 확대 상태에서 점프하면 뷰포트가 커서를 따라온다
+        # 放大状态跳转时视图跟随光标。
         session.set_traverse("frame", True)
         session.engine.seek(0.0)
         pump(0.4)
@@ -587,13 +549,13 @@ def test_mark_traversal_and_viewport_follow(analyzed, qapp, pump):
         target = session.jump_mark(forward=True)
         pump(0.5)
         (x0, x1), _ = tl._pw.getViewBox().viewRange()
-        assert x0 <= target <= x1, "점프한 커서가 화면 안에 있어야 한다"
+        assert x0 <= target <= x1, "跳转后的光标须在视图内"
     finally:
         session.engine.shutdown()
 
 
 def test_timeline_click_snaps_to_nearest_mark(analyzed, qapp, pump):
-    """클릭이 생좌표로 가면 드래그 조준과 다를 게 없다 — 가까운 마크에 붙어야 한다."""
+    """点击须吸附附近标记，减少拖动估计误差。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -604,9 +566,9 @@ def test_timeline_click_snaps_to_nearest_mark(analyzed, qapp, pump):
 
         tl._on_click(_ClickEvent(tl, mark + 0.02, Qt.KeyboardModifier.NoModifier))
         pump(0.5)
-        assert abs(session.engine.position() - mark) < 0.02, "마크에 달라붙어야 한다"
+        assert abs(session.engine.position() - mark) < 0.02, "应吸附标记"
 
-        # 켜지 않은 종류에는 붙지 않는다
+        # 不吸附未启用类型。
         session.set_traverse("frame", False)
         far = mark + 0.02
         tl._on_click(_ClickEvent(tl, far, Qt.KeyboardModifier.NoModifier))
@@ -617,7 +579,7 @@ def test_timeline_click_snaps_to_nearest_mark(analyzed, qapp, pump):
 
 
 def test_playhead_label_follows_programmatic_seek(analyzed, qapp, pump):
-    """커서 시각 라벨은 setPos가 내는 시그널로만 갱신된다 — 막으면 0.00s에 언다."""
+    """setPos 信号必须更新时间标签，不能冻结在零。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -637,10 +599,7 @@ def _flag_box_text(count: int, extra_key: str | None) -> str:
 
 
 def test_timeline_legend_reports_counts(analyzed, qapp, pump):
-    """비어 있는 레인이 '0건'인지 '숨김'인지 범례에서 구분되어야 한다.
-
-    단언을 카탈로그로 조립하는 이유: 여기서 보는 것은 개수와 숨김 상태가 드러나는가
-    이지 그것이 한국어인가가 아니다. 문구를 박아 두면 번역만 손봐도 테스트가 깨진다."""
+    """图例区分数量为零与隐藏。断言使用目录文本组合，测试状态表达而非固定某种语言措辞。"""
     video, out_dir = analyzed
     session = Session(video, out_dir)
     try:
@@ -650,21 +609,21 @@ def test_timeline_legend_reports_counts(analyzed, qapp, pump):
         assert tr("timeline.legend_frames", count=len(session.store.frames)) \
             in tl._legend_head.text()
         assert tl._kind_boxes["rejected"].text().endswith(
-            str(len(session.store.rejected))), "기본은 표시 상태(숨김 표기 없음)"
+            str(len(session.store.rejected))), "默认显示，不标记隐藏"
         assert tl._kind_boxes["flag"].text() == \
             _flag_box_text(0, "timeline.kind_need_flag")
 
         session.toggle_rejected()
         pump(0.2)
         assert tr("timeline.kind_hidden") in tl._kind_boxes["rejected"].text(), \
-            "숨긴 상태가 드러나야 한다"
+            "应明确显示隐藏状态"
 
         session.flags.toggle(2.0)
         pump(0.2)
         assert tl._kind_boxes["flag"].text() == _flag_box_text(1, None)
 
-        # 체크박스가 곧 순회 필터
-        assert not tl._kind_boxes["segment"].isChecked(), "STT는 수백 건이라 기본 제외"
+        # 图例复选框即遍历过滤器。
+        assert not tl._kind_boxes["segment"].isChecked(), "STT 数量多，默认不参与遍历"
         tl._kind_boxes["segment"].setChecked(True)
         pump(0.2)
         assert "segment" in session.traverse
@@ -681,10 +640,9 @@ def test_compare_metrics():
 
 
 def test_metrics_are_undefined_without_ground_truth():
-    """정답지가 없으면 precision도 정의되지 않는다 — 0/n을 0.0%로 내보내면
-    '아직 안 찍었다'가 '로직이 다 틀렸다'로 읽힌다."""
+    """无真值时 precision 未定义，不能显示 0% 误导为全部检测错误。"""
     m = compare_metrics([], [10.0, 20.0, 30.0], tolerance=2.0)
     assert m["precision"] is None and m["recall"] is None
     assert m["n_detected"] == 3
-    # 검출이 없을 때도 마찬가지 — 둘 중 하나만 비어도 비교가 성립하지 않는다
+    # 没有检测时同理，任一集合为空都无法作完整比较。
     assert compare_metrics([10.0], [], tolerance=2.0)["precision"] is None

@@ -1,10 +1,6 @@
-"""디버그 그래프 — frames 스테이지가 남긴 산출물만 읽어서 그린다.
+"""调试图表仅可视化 frames 阶段已经保存的产物，不重新分析。
 
-분석을 재계산하지 않는다: detect_signals.npz(시계열 캐시) + frames.json(판정 레코드)
-+ transcript.json을 그대로 시각화하므로 "그래프에 보이는 것 = 실제 파이프라인
-산출"이 구조적으로 보장된다. x축은 저장된 PTS(time_series)를 사용한다.
-matplotlib은 [viz] extra — 지연 임포트하고 없으면 EXIT_DEPS로 안내한다.
-"""
+读取 detect_signals.npz、frames.json 和 transcript.json，保证图表与实际流水线一致；横轴使用保存的 PTS。matplotlib 属于可选 viz 依赖，延迟导入，缺失时返回 EXIT_DEPS。"""
 import json
 import sys
 from pathlib import Path
@@ -12,15 +8,16 @@ from pathlib import Path
 import numpy as np
 
 from .errors import EXIT_DEPS, CliError, log
+from .installation import requirement
 
 STATUS_COLOR = {"accepted": "green", "rejected": "gray"}
 
-# 플랫폼별 한글 폰트 후보 — 설치 확인 후 선택 (없는 폰트를 지정하면 전부 tofu)
+# 按平台选择已安装的中文字体，避免文字显示成方框。
 _FONT_CANDIDATES = {
-    "darwin": ["AppleGothic", "Apple SD Gothic Neo"],
-    "win32": ["Malgun Gothic"],
+    "darwin": ["PingFang SC", "Hiragino Sans GB"],
+    "win32": ["Microsoft YaHei", "SimHei", "DengXian"],
 }
-_FONT_FALLBACK = ["Noto Sans CJK KR", "NanumGothic", "NanumBarunGothic", "UnDotum"]
+_FONT_FALLBACK = ["Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei"]
 
 
 def _load_matplotlib():
@@ -28,8 +25,9 @@ def _load_matplotlib():
         import matplotlib
     except ImportError:
         raise CliError(EXIT_DEPS, "viz-missing",
-                       "matplotlib이 설치되어 있지 않습니다 (debug-report는 [viz] extra)",
-                       hint="uv tool install 'analysis-video[viz]' 또는 pip install 'analysis-video[viz]'")
+                       "未安装 matplotlib（debug-report 需要 [viz] 可选依赖）",
+                       hint=f"uv tool install '{requirement('viz')}' 或 "
+                            f"pip install '{requirement('viz')}'")
     matplotlib.use("Agg")
     from matplotlib import font_manager
     installed = {f.name for f in font_manager.fontManager.ttflist}
@@ -38,13 +36,13 @@ def _load_matplotlib():
             matplotlib.rcParams["font.family"] = name
             break
     else:
-        log("[debug-report] 경고: 한글 폰트를 찾지 못했습니다 — 라벨이 깨질 수 있습니다")
+        log("[debug-report] 警告：未找到中文字体，标签可能无法正常显示")
     matplotlib.rcParams["axes.unicode_minus"] = False
     return matplotlib
 
 
 def render(out_dir: Path, title: str, unit_dir: Path | None = None) -> Path:
-    """out_dir = 영상 단위(검출 캐시·전사가 있는 곳), unit_dir = 분석 단위."""
+    """out_dir 为视频目录（检测缓存、转录）；unit_dir 为分析单位目录。"""
     _load_matplotlib()
     import matplotlib.pyplot as plt
 
@@ -73,19 +71,15 @@ def render(out_dir: Path, title: str, unit_dir: Path | None = None) -> Path:
     )
     fig.suptitle(title, fontsize=14)
 
-    # ---- 상단: anchor diff(앵커 대비) + 판정 레코드 ----
-    ax_v.plot(times, anchor_s, color="#1f77b4", lw=0.6, label="anchor diff(앵커 대비)")
+    # 上部：相对锚点的差异与判定记录。
+    ax_v.plot(times, anchor_s, color="#1f77b4", lw=0.6, label="anchor diff（相对锚帧）")
     ax_v.axhline(anchor_threshold, color="red", ls="--", lw=1,
                  label=f"anchor_threshold={anchor_threshold}")
 
     for e in events:
         ax_v.axvspan(e["time"], e["after_time"], color="orange", alpha=0.15)
 
-    # 앵커가 옮겨 간 지점. **사건과 다른 것이다** — 앵커 이동은 anchor_diff라는
-    # 신호의 내부 사정이고(signals.measure), 사건은 세 신호의 판정 결과다.
-    # 이걸 그려야 anchor_series의 톱니가 "화면이 돌아왔다"인지 "기준이 바뀌었다"인지
-    # 구분된다. 전에는 이 값을 events에서 찾았는데 거기 있었던 적이 없어
-    # (dict.get의 기본값이 즉시 평가되어) 이 명령 자체가 매번 KeyError로 죽었다.
+    # 标出锚点更新位置。锚点更新属于信号测量，事件属于三种信号的联合判定，二者不同。必须画出更新点，才能区分锯齿来自画面回归还是参照变化；不要读取不存在的 events["anchor_idx"]。
     resets = data["anchor_resets"] if "anchor_resets" in data else np.zeros(0, dtype=int)
     for idx in resets:
         i = min(int(idx), n - 1)
@@ -98,44 +92,44 @@ def render(out_dir: Path, title: str, unit_dir: Path | None = None) -> Path:
         ax_v.plot(r["time"], anchor_s[idx], marker=marker, color=color, ms=8, zorder=5)
         ax_v.text(r["time"], anchor_s[idx], f" {i}", fontsize=6, va="bottom", color=color)
 
-    ax_v.plot([], [], marker="v", color="blue", ms=7, lw=0, label="앵커(기준커서)")
-    ax_v.plot([], [], marker="^", color="green", ms=8, lw=0, label="채택 프레임")
-    ax_v.plot([], [], marker="^", color="gray", ms=8, lw=0, label="탈락 프레임(사유는 frames.json)")
-    ax_v.plot([], [], marker="s", color="green", ms=8, lw=0, label="전환 직전(완성 화면)")
-    ax_v.axvspan(0, 0, color="orange", alpha=0.15, label="전환구간")
+    ax_v.plot([], [], marker="v", color="blue", ms=7, lw=0, label="锚点（参考游标）")
+    ax_v.plot([], [], marker="^", color="green", ms=8, lw=0, label="保留帧")
+    ax_v.plot([], [], marker="^", color="gray", ms=8, lw=0, label="淘汰帧（原因见 frames.json）")
+    ax_v.plot([], [], marker="s", color="green", ms=8, lw=0, label="切换前（完整画面）")
+    ax_v.axvspan(0, 0, color="orange", alpha=0.15, label="切换区间")
     n_acc = sum(1 for r in records if r["status"] == "accepted")
-    ax_v.set_ylabel("anchor diff (앵커 대비)")
+    ax_v.set_ylabel("anchor diff（相对锚帧）")
     ax_v.legend(loc="upper right", fontsize=8, ncol=3)
-    ax_v.set_title(f"영상: 후보 {len(records)}건 (채택 {n_acc} / 탈락 {len(records) - n_acc})",
+    ax_v.set_title(f"视频：候选 {len(records)} 帧（保留 {n_acc} / 淘汰 {len(records) - n_acc}）",
                    fontsize=10)
 
-    # ---- 중단: 순간변화율 ----
+    # 中部：瞬时变化率。
     ax_r.plot(times, rate, color="#ff7f0e", lw=0.5)
     ax_r.axhline(rate_threshold, color="green", ls="--", lw=1,
-                 label=f"rate_threshold={rate_threshold} (전환 진행중 판정)")
-    ax_r.set_ylabel("순간변화율\n(인접프레임)")
+                 label=f"rate_threshold={rate_threshold}（判定切换进行中）")
+    ax_r.set_ylabel("瞬时变化率\n（相邻帧）")
     ax_r.legend(loc="upper right", fontsize=8)
 
-    # ---- 컷 면적: 한 프레임 만에 확 바뀐 픽셀의 비율 ----
+    # 切换面积：一帧内显著变化的像素比例。
     ax_c.plot(times, area, color="#9467bd", lw=0.5)
     ax_c.axhline(cut_area_threshold, color="red", ls="--", lw=1,
-                 label=f"cut_area_threshold={cut_area_threshold} (넘으면 컷)")
-    ax_c.set_ylabel("컷 면적\n(변한 픽셀 비율)")
+                 label=f"cut_area_threshold={cut_area_threshold}（超过即切换）")
+    ax_c.set_ylabel("切换面积\n（变化像素比例）")
     ax_c.legend(loc="upper right", fontsize=8)
 
-    # ---- 하단: STT 단어 밀도 + 채택 시각 ----
+    # 下部：转录词密度与采纳时间。
     words = transcript.get("words", [])
     if words:
         ax_a.eventplot([w["start"] for w in words], lineoffsets=0.5, linelengths=0.8,
-                       color="#888888", lw=0.4, label=f"STT 단어({len(words)}개)")
+                       color="#888888", lw=0.4, label=f"STT 词语（{len(words)} 个）")
     for r in records:
         if r["status"] == "accepted":
             ax_a.axvline(r["time"], color="crimson", lw=0.8, alpha=0.5)
-    ax_a.plot([], [], color="crimson", lw=0.8, label="채택 프레임 시각")
+    ax_a.plot([], [], color="crimson", lw=0.8, label="保留帧的时间点")
     ax_a.set_ylim(0, 1)
     ax_a.set_yticks([])
-    ax_a.set_ylabel("음성")
-    ax_a.set_xlabel("시간(초)")
+    ax_a.set_ylabel("语音")
+    ax_a.set_xlabel("时间（秒）")
     ax_a.legend(loc="upper left", fontsize=8)
 
     plt.tight_layout()

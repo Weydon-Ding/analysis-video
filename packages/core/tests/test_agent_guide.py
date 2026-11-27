@@ -1,10 +1,4 @@
-"""에이전트 가이드는 파서의 전수 반영이어야 한다.
-
-`agent-guide`는 사람이 아니라 에이전트가 읽는 유일한 사용법 문서다. 플래그를
-하나 추가하고 문서에 안 적으면 에이전트에게는 그 플래그가 **없는 것**이고,
-기본값을 문서에 복사해 두면 상수를 고칠 때 조용히 갈린다. 그래서 존재 여부는
-여기서 파서와 대조해 강제하고, 값은 agent_guide가 상수에서 주입한다.
-"""
+"""验证 agent-guide 完整覆盖解析器选项；文档值引用常量，防止智能体看不到新选项或读到过期默认值。"""
 import argparse
 import re
 
@@ -23,15 +17,15 @@ def _subcommands() -> dict[str, argparse.ArgumentParser]:
     for action in build_parser()._actions:
         if isinstance(action, argparse._SubParsersAction):
             return dict(action.choices)
-    raise AssertionError("서브커맨드가 없는 파서")
+    raise AssertionError("解析器没有子命令")
 
 
 def _section(name: str) -> str:
-    """'### <커맨드> — ...' 로 시작하는 그 커맨드의 문서 조각."""
+    """提取以命令名标题开头的文档章节。"""
     for chunk in GUIDE.split("\n### "):
         if chunk.startswith(f"{name} —"):
             return chunk
-    raise AssertionError(f"'{name}' 커맨드 절이 가이드에 없습니다")
+    raise AssertionError(f"指南缺少 {name} 命令章节")
 
 
 SUBCOMMANDS = _subcommands()
@@ -42,19 +36,18 @@ def test_every_subcommand_has_a_section_with_its_synopsis(name):
     section = _section(name)
     takes_video = any(a.dest == "video" for a in SUBCOMMANDS[name]._actions)
     synopsis = f"analysis-video {name} <video>" if takes_video else f"analysis-video {name}"
-    assert synopsis in section, f"{name}: 호출 형태({synopsis})가 절에 없습니다"
+    assert synopsis in section, f"{name} 章节缺少调用形式 {synopsis}"
 
 
 @pytest.mark.parametrize("name", sorted(SUBCOMMANDS))
 def test_every_option_appears_in_its_command_section(name):
-    """플래그가 전역 어딘가가 아니라 **그 커맨드 절**에 있어야 한다 —
-    공유 옵션도 각 커맨드의 호출 형태에 그대로 나열되므로 이 조건이 성립한다."""
+    """选项必须出现在对应命令章节，不仅是文档其他位置。"""
     section = _section(name)
     for action in SUBCOMMANDS[name]._actions:
         for flag in action.option_strings:
             if flag in ("-h", "--help"):
                 continue
-            assert flag in section, f"{name}: {flag} 가 가이드에 안내되지 않았습니다"
+            assert flag in section, f"{name} 的 {flag} 未在指南说明"
 
 
 @pytest.mark.parametrize("name", sorted(SUBCOMMANDS))
@@ -62,7 +55,7 @@ def test_every_choice_value_is_documented(name):
     for action in SUBCOMMANDS[name]._actions:
         for choice in action.choices or ():
             assert str(choice) in GUIDE, \
-                f"{name} {action.option_strings}: 선택지 '{choice}' 가 가이드에 없습니다"
+                f"{name} {action.option_strings} 的选项 {choice} 未在指南说明"
 
 
 def test_global_options_are_documented():
@@ -74,16 +67,16 @@ def test_defaults_come_from_the_constants_not_from_prose():
     for value in (DEFAULT_MODEL, *MODEL_SIZES, "auto", *BACKENDS,
                   DEFAULT_ANCHOR_THRESHOLD, DEFAULT_RATE_THRESHOLD,
                   DEFAULT_CUT_AREA_THRESHOLD):
-        assert str(value) in GUIDE, f"기본값 {value} 가 가이드에 반영되지 않았습니다"
+        assert str(value) in GUIDE, f"默认值 {value} 未在指南反映"
 
 
 def test_no_placeholder_is_left_unrendered():
     leftover = re.findall(r"@[A-Z_]+@", GUIDE)
-    assert not leftover, f"치환되지 않은 자리표시자: {leftover}"
+    assert not leftover, f"未替换的占位符：{leftover}"
 
 
 def test_cache_filenames_match_the_real_ones():
-    """레이아웃 도식이 실제 캐시 파일명과 어긋나면 에이전트가 없는 파일을 찾는다."""
+    """布局图中的缓存文件名必须与实际一致。"""
     from analysis_video import frames as frames_mod
     src = frames_mod.__file__
     assert "detect_signals.npz" in GUIDE

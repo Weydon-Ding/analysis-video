@@ -1,19 +1,10 @@
-"""`analysis-video agent-guide`가 stdout으로 내보내는 에이전트 온보딩 문서.
-
-영문인 이유: 소비자가 특정 인간이 아니라 임의의 AI 에이전트(Claude Code, Codex,
-Cline, Antigravity 등)이므로 최대 호환 언어로 작성한다. 사용법:
-`analysis-video agent-guide >> AGENTS.md` (또는 CLAUDE.md, .clinerules).
-
-기본값·선택지는 본문에 적지 않고 `@…@` 자리표시자로 두고 실제 상수에서 주입한다.
-문서에 숫자를 복사해 두면 임계 하나 바꿀 때마다 "문서가 말하는 기본값"과 "코드가
-쓰는 기본값"이 갈린다 — frames.py가 임계 상수를 한 군데로 모아 둔 것과 같은 이유다.
-파라미터 누락은 tests/test_agent_guide.py가 파서와 대조해 막는다.
-"""
+"""`analysis-video agent-guide` 输出到 stdout 的 Agent 使用指南。正文保留英文以适配不同 Agent；可写入 AGENTS.md、CLAUDE.md 或 .clinerules。默认值和可选值用 `@…@` 占位符从实际常量注入，避免文档与实现漂移。test_agent_guide.py 对照参数解析器检查遗漏。"""
 from .budget import READ_LONG_EDGE
 from .frames import (DEFAULT_ANCHOR_THRESHOLD, DEFAULT_CUT_AREA_THRESHOLD,
                      DEFAULT_RATE_THRESHOLD, RECOMMENDED_CUT_AREA_THRESHOLD)
 from .review import MAX_BYTES as REVIEW_MAX_BYTES
-from .stt import BACKENDS, STT_EXTRA
+from .stt import BACKENDS, STT_EXTRA, STT_REQUIREMENT
+from .installation import requirement
 from .stt.base import DEFAULT_MODEL, MODEL_SIZES
 from .stt.subtitles import MAX_ROLLUP, MIN_COVERAGE, MIN_CUES
 
@@ -91,13 +82,15 @@ the overwhelming majority of the install size (measured: 883MB of a 1,190MB
 installation, most of it a torch that is never imported).
 
 ```
-uvx '@STT_EXTRA@@latest' analyze <video>   # one-off run, with recognition
-uv tool install '@STT_EXTRA@'              # or keep it installed
-pip install '@STT_EXTRA@'
+uvx --from '@STT_REQUIREMENT@' analysis-video analyze <video>
+uv tool install '@STT_REQUIREMENT@'
+pip install '@STT_REQUIREMENT@'
 ```
 
-`@latest` is not decoration: `uvx` caches the version it resolved the first time
-and keeps running that one until you say otherwise.
+These commands use the repository's pushed `main` branch. To update an installed
+tool, run `uv tool upgrade analysis-video`; with `uvx`, add `--refresh` to check
+the branch again. When running through `uvx`, use the same `--from` prefix for
+every subsequent command, including commands returned in `next.command`.
 
 **Do not install it pre-emptively, and do not refuse to analyse a video because
 it is absent.** A missing backend is a capability this environment does not
@@ -311,7 +304,7 @@ unit `missing` forever.
 ## 63.13-87.73s
 ![](read/scene_020_t0063.13.jpg)
 ![](read/scene_021_t0087.70.jpg)
-N1 없이 커지면 BN이라는값도 당연히 1 없이 커지게 됩니다. ...
+当 N1 无限增大时，BN 的值当然也会无限增大……
 ```
 
 The file opens with a counts line (screens · images · duration) and then one
@@ -336,10 +329,10 @@ on rather than a plea. The same two numbers arrive in `next.cost` (`images`,
   the completed board — usually the one you want.
 - Every sentence of the transcript appears exactly once across all sections.
   Nothing is duplicated, nothing is dropped.
-- `(그림 없음 ...)` means no frame passed the gate for that screen: the frame had
+- `（无图片……）` means no frame passed the gate for that screen: the frame had
   almost no content (a blank slide or board), not that it was dark. The dialogue
   is still there.
-- `(무음)` stands in for the dialogue when a screen has images but nothing was
+- `（静音）` stands in for the dialogue when a screen has images but nothing was
   said over it.
 
 ## Extra frames on demand
@@ -528,7 +521,7 @@ machine-readable AI input would.
 
 ```
 analysis-video review lecture.mp4 --run full --write - <<'EOF'
-# 요약
+# 摘要
 ...
 EOF
 ```
@@ -701,7 +694,7 @@ analysis-video debug-report <video> [--out DIR] [--run NAME] [--label TEXT]
 - `--label` — title drawn on the graph. Default: `<video> — <run>`.
 - `--run` — same rule as in `frame`: required only when several runs exist.
 
-Requires matplotlib (`pip install 'analysis-video[viz]'`); without it the
+Requires matplotlib (`pip install '@VIZ_REQUIREMENT@'`); without it the
 command fails with exit 4.
 
 ### Global
@@ -1013,22 +1006,19 @@ _VALUES = {
     "@MODELS@": " | ".join(f"`{m}`" for m in MODEL_SIZES),
     "@MODEL_DEFAULT@": f"`{DEFAULT_MODEL}`",
     "@BACKENDS@": " | ".join(f"`{b}`" for b in ("auto", *BACKENDS)),
-    # extra 이름은 stt 모듈이 단일 출처다 — 설치 안내가 CLI 힌트(오류의 hint)와
-    # 이 문서에 각각 적히는데, 두 곳이 갈리면 안내를 따른 에이전트가 또 실패한다.
+    # 可选依赖名称以 stt 模块为唯一来源，使 CLI 错误提示与指南中的安装方式保持一致。
     "@STT_EXTRA@": STT_EXTRA,
+    "@STT_REQUIREMENT@": STT_REQUIREMENT,
+    "@VIZ_REQUIREMENT@": requirement("viz"),
     "@ANCHOR@": f"`{DEFAULT_ANCHOR_THRESHOLD}`",
     "@RATE@": f"`{DEFAULT_RATE_THRESHOLD}`",
     "@CUT@": f"`{DEFAULT_CUT_AREA_THRESHOLD}`",
-    # 권장값은 **기본값이 아니다** — 플래그로 명시했을 때만 쓰인다. 그래도 같은
-    # 규칙으로 주입하는 이유는 같다: 실측이 다시 돌아 권장선이 움직이면 상수만
-    # 고치면 되고, 문서가 옛 숫자를 계속 권하는 일이 생기지 않는다.
+    # 推荐值不是默认值，只在显式传参时生效。它们也从常量注入，避免重新评估推荐阈值后文档仍给出旧数字。
     "@CUT_RECOMMENDED@": f"`{RECOMMENDED_CUT_AREA_THRESHOLD}`",
     "@READ_LONG_EDGE@": f"`{READ_LONG_EDGE}`",
     "@REVIEW_MAX@": (f"{REVIEW_MAX_BYTES // 1024}KB" if REVIEW_MAX_BYTES < 1 << 20
                      else f"{REVIEW_MAX_BYTES / (1 << 20):g}MB"),
-    # 자막 거부 임계도 상수에서 주입한다 — 이 셋은 플래그가 아니라 에이전트가
-    # 통제할 수 없는 판정선이라, 문서와 코드가 갈리면 "왜 내 자막이 거부됐나"에
-    # 대한 답이 틀린 채로 남는다. 위 기본값들과 같은 이유다.
+    # 字幕拒绝阈值同样从常量注入；这些判定线不是 CLI 参数，文档必须准确解释字幕为何被拒绝。
     "@MIN_CUES@": f"{MIN_CUES}",
     "@MIN_COVERAGE@": f"{MIN_COVERAGE:.0%}",
     "@MAX_ROLLUP@": f"{MAX_ROLLUP:.0%}",

@@ -1,9 +1,4 @@
-"""플레이어 창 — 영상 표시 + 트랜스포트 (버튼·슬라이더·배속·음소거·시간).
-
-슬라이더는 드래그하는 동안 화면이 따라오는 스크럽 방식이다(놓을 때 한 번 점프가
-아니라). 검토 작업의 대부분이 "이 근처 어딘가"를 눈으로 찾는 일이라, 놓기 전까지
-화면이 멈춰 있으면 찍고-확인하고-다시 찍는 왕복이 된다.
-"""
+"""播放器提供视频、按钮、滑块、倍速、静音和时间。拖动实时预览，便于在附近寻找所需画面，无需释放后反复确认。"""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton, QSlider,
@@ -38,15 +33,11 @@ class VideoWidget(QWidget):
 
 
 class SeekSlider(QSlider):
-    """어디를 눌러도 그 지점을 잡는 슬라이더.
-
-    기본 QSlider는 스타일에 따라 그루브 클릭이 페이지 스텝이라, 바를 집어 끄는
-    조작이 손끝과 어긋난다. 눌린 지점을 핸들 위치로 삼고 그대로 드래그로 잇는다.
-    """
+    """滑块点击任意位置即定位手柄并可继续拖动，替代默认的分页跳跃行为。"""
 
     def mousePressEvent(self, ev) -> None:
         if ev.button() == Qt.MouseButton.LeftButton:
-            self.setSliderDown(True)          # sliderPressed → 스크럽 시작
+            self.setSliderDown(True)          # 按下滑块开始拖动预览。
             self._set_from_x(ev.position().x())
             ev.accept()
             return
@@ -61,7 +52,7 @@ class SeekSlider(QSlider):
 
     def mouseReleaseEvent(self, ev) -> None:
         if ev.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
-            self.setSliderDown(False)         # sliderReleased → 스크럽 종료
+            self.setSliderDown(False)         # 释放滑块结束拖动预览。
             ev.accept()
             return
         super().mouseReleaseEvent(ev)
@@ -95,7 +86,7 @@ class PlayerWindow(ChildWindow):
         def btn(text, cb, tip=""):
             b = QPushButton(text)
             b.setFixedWidth(46)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space가 버튼에 먹히지 않게
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # 防止按钮吞掉 Space。
             b.clicked.connect(cb)
             if tip:
                 b.setToolTip(tip)
@@ -132,8 +123,7 @@ class PlayerWindow(ChildWindow):
         self._slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._slider.sliderPressed.connect(e.begin_scrub)
         self._slider.sliderReleased.connect(e.end_scrub)
-        # valueChanged로 받으면 드래그·그루브 클릭·휠이 한 경로로 들어온다.
-        # 되먹임은 _on_pos의 blockSignals가 차단한다.
+        # valueChanged 统一处理拖动、槽点击和滚轮；_on_pos 的 blockSignals 避免反馈环。
         self._slider.valueChanged.connect(self._on_slider_value)
         layout.addWidget(self._slider)
 
@@ -145,7 +135,7 @@ class PlayerWindow(ChildWindow):
         self.retranslate()
 
     def retranslate(self) -> None:
-        """트랜스포트 버튼은 기호·키 이름이라 번역 대상이 아니다 — 설명만 갈아 끼운다."""
+        """播放按钮是符号或键名，不翻译，只更新说明。"""
         self._slider.setToolTip(tr("player.slider_tip"))
         self._rate.setToolTip(tr("player.rate_tip"))
         self._mute.setToolTip(tr("player.mute_tip"))
@@ -162,7 +152,7 @@ class PlayerWindow(ChildWindow):
     def _on_slider_value(self, v: int) -> None:
         t = v / 1000.0
         e = self.session.engine
-        # 드래그 중이면 스크럽(연속), 아니면 휠·키보드 조작이므로 정식 시크
+        # 拖动中连续预览，滚轮或键盘操作则正式 seek。
         e.scrub_to(t) if self._slider.isSliderDown() else e.seek(t)
 
     def _on_pos(self, t: float) -> None:
@@ -170,7 +160,7 @@ class PlayerWindow(ChildWindow):
             self._slider.blockSignals(True)
             self._slider.setValue(int(t * 1000))
             self._slider.blockSignals(False)
-        # 시간 표시는 드래그 중에도 갱신한다 — 스크럽 위치가 곧 현재 위치다
+        # 拖动时也更新时间，预览位置即当前位置。
         self._time.setText(f"{fmt_time(t)} / {fmt_time(self.session.engine.duration)}")
 
     def _on_rate(self, rate: float) -> None:

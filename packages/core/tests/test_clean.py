@@ -1,13 +1,4 @@
-"""정리는 **되만들 수 있는 것만** 지운다.
-
-`clean`이 생기기 전까지 이 디렉터리의 모든 것은 원본 영상만 있으면 되만들 수
-있었다. `review`가 생기면서 그렇지 않은 것이 하나 생겼고, 그때부터 "공간을
-비우려는 한 번의 실행"이 위험해졌다. 이 파일은 그 경계를 잠근다.
-
-보고가 기본이고 삭제는 명시했을 때만이라는 것도 함께 잠근다 — `--level` 없이
-부른 실행이 무언가 지우기 시작하면, 무엇이 얼마나 있는지 물어보려던 사용자가
-그것을 잃는다.
-"""
+"""clean 只删除可重建产物，保护 AI 报告；未明确指定清理级别时仅报告，不删除。"""
 import json
 
 import pytest
@@ -16,7 +7,7 @@ from analysis_video import clean, review
 
 
 def _analysis(tmp_path):
-    """정리 대상과 보호 대상이 모두 들어 있는 분석 디렉터리."""
+    """同时包含可清理与受保护产物的分析目录。"""
     (tmp_path / "video.mkv").write_bytes(b"v" * 4000)
     (tmp_path / "transcript.json").write_text('{"segments": []}', encoding="utf-8")
     (tmp_path / "detect_signals.npz").write_bytes(b"n" * 100)
@@ -31,18 +22,18 @@ def _analysis(tmp_path):
     (unit / "context.md").write_text("# c\n", encoding="utf-8")
     rev = review.review_path(tmp_path, "full")
     rev.parent.mkdir(parents=True, exist_ok=True)
-    rev.write_text("분석문\n", encoding="utf-8")
+    rev.write_text("\ubd84\uc11d\ubb38\n", encoding="utf-8")
     return tmp_path
 
 
 PROTECTED = [
-    "reviews/full.md",                  # 되만들 수 없다 — 이 명령의 존재 이유
-    "transcript.json",                  # whisper였다면 모델 추론이 다시 든다
-    "runs/full/read/scene_000.jpg",     # context.md가 이것을 가리킨다
-    "runs/full/requested/req_0042.10.jpg",  # 근거를 적어 주문한 것
+    "reviews/full.md",                  # 不可重建的报告，是清理必须保护的对象。
+    "transcript.json",                  # Whisper 转录重建需要再次推理。
+    "runs/full/read/scene_000.jpg",     # context.md 引用此产物。
+    "runs/full/requested/req_0042.10.jpg",  # 附带理由的用户截图请求。
     "runs/full/metadata.json",
     "runs/full/context.md",
-    "detect_signals.npz",               # 되만드는 데 전 프레임 디코드가 든다
+    "detect_signals.npz",               # 重建需要全视频解码。
     "detect_adaptive.json",
 ]
 
@@ -52,7 +43,7 @@ PROTECTED = [
 def test_no_level_touches_a_protected_artifact(tmp_path, level, kept):
     _analysis(tmp_path)
     clean.clean(tmp_path, level)
-    assert (tmp_path / kept).exists(), f"--level {level} 이 {kept} 를 지웠다"
+    assert (tmp_path / kept).exists(), f"--level {level} 删除了受保护的 {kept}"
 
 
 def test_survey_reports_without_deleting_anything(tmp_path):
@@ -61,7 +52,7 @@ def test_survey_reports_without_deleting_anything(tmp_path):
     got = clean.survey(tmp_path)
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == before
     assert [lv["level"] for lv in got["levels"]] == list(clean.LEVELS)
-    assert all(lv["cost"] for lv in got["levels"]), "대가를 적지 않은 레벨이 있다"
+    assert all(lv["cost"] for lv in got["levels"]), "存在未说明重建成本的清理级别"
 
 
 def test_levels_are_cumulative(tmp_path):
@@ -83,7 +74,7 @@ def test_images_removes_the_full_resolution_frames(tmp_path):
     clean.clean(tmp_path, "images")
     assert not (tmp_path / "runs/full/frames").exists()
     assert (tmp_path / "runs/full/read/scene_000.jpg").exists(), \
-        "읽기용 사본까지 지우면 context.md가 깨진다"
+        "删除读取副本会破坏 context.md"
 
 
 def test_cleaning_twice_is_idempotent(tmp_path):
@@ -95,10 +86,10 @@ def test_cleaning_twice_is_idempotent(tmp_path):
 
 
 def test_context_md_still_resolves_after_the_deepest_clean(tmp_path):
-    """정리의 계약은 '용량을 줄인다'가 아니라 '읽을 수 있는 상태를 남긴다'이다."""
+    """清理必须保留可读取结果，而不仅仅减少体积。"""
     _analysis(tmp_path)
     unit = tmp_path / "runs" / "full"
     unit.joinpath("context.md").write_text("![](read/scene_000.jpg)\n", encoding="utf-8")
     clean.clean(tmp_path, clean.LEVELS[-1])
     for ref in ["read/scene_000.jpg"]:
-        assert (unit / ref).exists(), f"context.md가 가리키는 {ref} 가 사라졌다"
+        assert (unit / ref).exists(), f"context.md 引用的 {ref} 已消失"

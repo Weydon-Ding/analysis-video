@@ -2,13 +2,12 @@
 
 **Convert lecture, screencast, and slide-based video into a single Markdown file an LLM can actually read: keyframes + timestamps + transcript, aligned screen by screen.**
 
-[![PyPI](https://img.shields.io/pypi/v/analysis-video)](https://pypi.org/project/analysis-video/)
-[![CI](https://github.com/hwanyong/analysis-video/actions/workflows/ci.yml/badge.svg)](https://github.com/hwanyong/analysis-video/actions/workflows/ci.yml)
+[![CI](https://github.com/Weydon-Ding/analysis-video/actions/workflows/ci.yml/badge.svg)](https://github.com/Weydon-Ding/analysis-video/actions/workflows/ci.yml)
 [![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)](#platform-support)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **[Website](https://blog.hwanyong.com/analysis-video/?utm_source=github&utm_medium=readme)** ·
-[한국어 README](README.ko.md)
+[简体中文 README](README.zh.md)
 
 ![One section of context.md beside the two frames it points to](docs/media/context-example.png)
 
@@ -32,7 +31,7 @@ stdout per call, decisions expressible through exit codes alone, absolute paths
 everywhere, and resumable stages.
 
 ```bash
-uvx analysis-video@latest analyze lecture.mp4
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4
 # → lecture.mp4.analysis/runs/full/context.md
 ```
 
@@ -46,7 +45,7 @@ No API key. No cloud upload. **Your video never leaves your machine.**
 ## 63.13-87.73s
 ![](read/scene_020_t0063.13.jpg)
 ![](read/scene_021_t0087.70.jpg)
-N1 없이 커지면 BN이라는 값도 당연히 1 없이 커지게 됩니다. ...
+As n increases without bound, b_n also grows without bound...
 ```
 
 One entry = one screen — or the screens a single sentence spanned, since a screen with no
@@ -63,8 +62,9 @@ one-hour lecture that fits in a 1M-token window and one that does not. The openi
 paragraph of `context.md` states the copy size, the image count, and roughly what opening
 all of them costs — so a model can decide how many to open *before* opening any.
 
-The sample above is a Korean lecture; the dialogue comes from a subtitle file when the
-video has a usable one, and otherwise from Whisper, which supports any major language.
+The sample above uses illustrative English wording instead of the original Korean
+transcript. The tool preserves the source language: dialogue comes from usable
+subtitles, or otherwise from multilingual Whisper; it does not translate automatically.
 
 ### Try it on the clip in this repository
 
@@ -191,13 +191,14 @@ by timestamps you supply. You do not need to know in advance which moments matte
 ## Install
 
 ```bash
-uvx analysis-video@latest analyze lecture.mp4   # run without installing (like npx)
-uv tool install analysis-video                  # install as a global command
-pip install analysis-video                      # install into an existing environment
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4   # run without installing (like npx)
+uv tool install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                  # install as a global command
+pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                      # install into an existing environment
 ```
 
-`@latest` matters: `uvx` caches the version it resolved the first time and keeps running
-that one until told otherwise.
+These commands install from the pushed `main` branch. Update a persistent install with
+`uv tool upgrade analysis-video`. For one-off runs, add `--refresh` to `uvx`
+to check the branch again. Replace `main` with a commit SHA to pin a revision.
 
 **No ffmpeg installation required.** Decoding uses PyAV, which ships its own binaries.
 
@@ -215,9 +216,9 @@ you name a subtitle yourself with `--transcript FILE` | **base install** |
 has no usable subtitle anywhere | **`analysis-video[stt]`** |
 
 ```bash
-uvx 'analysis-video[stt]@latest' analyze lecture.mp4
-uv tool install 'analysis-video[stt]'
-pip install 'analysis-video[stt]'
+uvx --from "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4
+uv tool install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
+pip install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
 ```
 
 The split is there because the backend is nearly the whole install: measured on macOS
@@ -232,28 +233,26 @@ exit **4**, with the install command in `error.hint`.
 
 ### Install from the repository
 
-Works before the first release, and afterwards for anything on `main` that is not released
-yet. The repository holds two packages, so the subdirectory has to be named:
+Install directly from `main`. The repository holds two packages, so the subdirectory
+has to be named. The GUI commands also select the core package from the same repository:
 
 ```bash
-uvx --from 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core' \
+uvx --from 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' \
     analysis-video analyze lecture.mp4
 
 # with speech recognition — the extra goes on the name, not on the URL
-uvx --from 'analysis-video[stt] @ git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core' \
+uvx --from 'analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' \
     analysis-video analyze lecture.mp4
 
 # permanent install, or into an existing environment
-uv tool install 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core'
-pip install 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core'
+uv tool install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
+pip install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
 ```
 
 Optional debugging GUI (separate package, versioned independently):
 
 ```bash
-uvx analysis-video-gui@latest <video or .analysis path>
-uvx --from 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/gui' \
-    analysis-video-gui <video or .analysis path>      # before the release
+uvx --with "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" --from "analysis-video-gui @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/gui" analysis-video-gui <video or .analysis path>
 ```
 
 ## Use it from an AI agent
@@ -262,7 +261,7 @@ This is the part most video tools miss. One line makes the tool discoverable to 
 agent from **any project folder**:
 
 ```bash
-uvx analysis-video@latest install-skill
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video install-skill
 ```
 
 That installs a short Claude Code personal skill at `~/.claude/skills/analysis-video/`.
@@ -663,9 +662,9 @@ either way; the run that actually needs a backend and cannot find one exits 4 an
 install command.
 
 **Can I use it without installing anything?**
-Yes — `uvx analysis-video@latest …` runs it in a throwaway environment, the Python
+Yes — `uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video …` runs it in a throwaway environment, the Python
 equivalent of `npx`. Before the first release, point it at the repository instead:
-`uvx --from 'git+https://github.com/hwanyong/analysis-video#subdirectory=packages/core' analysis-video …`.
+`uvx --from 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' analysis-video …`.
 
 **Is there an MCP server?**
 No, deliberately. The CLI already returns structured JSON with an exit-code contract; an
@@ -698,7 +697,7 @@ on-demand single frame after the fact.
 [`examples`](examples) | Scripts that draw the demo clip and the figures in this README |
 
 The CLI is the product; the GUI is a verification tool. They are published as separate
-PyPI packages with independent versions — fixing the GUI does not require re-releasing
+Python packages with independent versions — fixing the GUI does not require re-releasing
 the core, and CLI-only users never download Qt.
 
 ## Development

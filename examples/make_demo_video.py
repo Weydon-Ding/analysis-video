@@ -1,56 +1,14 @@
-"""데모 영상 생성 — 저작권이 깨끗한 합성 강의 영상과 자막을 만든다.
+"""生成可公开分发的合成教学视频与字幕。
 
-**왜 만드나.** 공개 저장소와 PyPI 페이지에 실을 시각 자료가 필요한데, 손에 있는
-강의 영상은 전부 타인의 저작물이라 한 프레임도 쓸 수 없다. 그래서 이 도구가 무엇을
-하는지 설명하는 슬라이드를 직접 그려 영상으로 만든다 — 저작권이 깨끗하고, 누구나
-이 스크립트로 다시 만들 수 있다. 내용도 남의 강의를 흉내 낸 것이 아니라 이 도구의
-파이프라인 설명이다.
+幻灯片自行绘制，内容介绍本工具的处理流程，无需使用他人的课程画面，任何人都能用此脚本重新生成。演示包括清晰切镜（cut_area）和逐渐完成的板书；后者展示同一画面的初始与完成状态（screen-start / screen-end）。
 
-**무엇을 재현하나.** 슬라이드형 강의 영상의 두 성질이다.
+板书期间不能触发新事件，否则会被拆成多个画面。信号在 64×36 灰度图上测量，完成状态通过 400×225 的 SSIM 比较。需同时满足：每帧新增笔画 cut_area < 0.002（实测 0.00087）；累计 anchor < 0.02（实测 0.00962）；空板与完整板 SSIM < 0.93（实测 0.8856）。分析后可检查 10.1~29.0 秒的 anchor_series / area_series 最大值，并比较 10.13、28.93 秒提取图像的 SSIM。
 
-1. 또렷한 화면 전환(컷) — `cut_area` 신호가 잡는 사건.
-2. 점진적으로 완성되는 화면(판서형) — 어느 한 프레임도 튀지 않으면서 그림이 자라는
-   화면. 이 도구가 한 화면에서 "첫 등장"과 "완성 상태" 두 장을 남기는 자리다
-   (frames.build_frames 의 screen-start / screen-end).
+增加文字会降低 SSIM，却提高 anchor；增大字号也会增大切换面积。因此使用分散排列的小字（BOARD_NOTES：28/26px，共 12 行），每帧只写一个字符（BOARD_CPF=1）。不绘制光标：其移动会同时改变新旧位置，曾使面积由 0.00087 增至 0.00217，造成误切。期望结果为 5 个画面、6 张图，只有板书画面保留两张。
 
-**판서 구간을 그리는 제약.** 판서가 진행되는 동안 검출기가 **사건을 내면 안 된다** —
-사건이 나면 거기서 화면이 갈라져 "한 화면이 자라는" 예시 자체가 사라진다. 신호는
-64×36 으로 줄인 그레이 프레임에서 재고(media.decode_gray_frames) 완성 상태를
-남길지는 400×225 의 SSIM 으로 정하므로(frames._pair_changed), 아래 세 값을 동시에
-만족시켜야 한다. 괄호 안은 이 파일이 만든 영상에서 실제로 잰 값이다.
+音轨保持静音，但保留音轨以覆盖正常 split/transcribe 流程，避免播放演示或测试时发出声音。不使用随机数、当前时间、区域设置或系统字体；同一机器重复生成的 MP4/SRT 经 SHA256 验证一致。跨机器仅保证内容一致，不保证二进制一致，因为 Pillow 字体或 libx264 构建可能不同。
 
-    한 프레임이 더하는 획   cut_area  < 0.002  (0.00087 — 여유 56%)
-    판서가 다 찬 뒤 누적차  anchor    < 0.02   (0.00962 — 여유 52%)
-    빈 판 대 완성 판의 SSIM           < 0.93   (0.8856 — 여유 0.044)
-
-다시 재려면 인코딩한 영상에 대해 이렇게 한다(analyze 를 한 번 돌린 뒤):
-
-    detect_signals.npz 의 anchor_series / area_series 를 10.1~29.0초로 자른 최대값,
-    그리고 media.extract_gray_array(영상, 10.13/28.93, w=400, h=225) 두 장의 SSIM.
-
-이 셋이 서로 반대로 움직인다. 판서 글자를 늘리면 SSIM 은 내려가지만(좋다) anchor 가
-올라가고(나쁘다), 글꼴을 키우면 한 글자가 더하는 컷 면적이 커진다. 균형점을 찾은
-방식은 이렇다 — **작은 글자를 여러 줄**(BOARD_NOTES, 28/26px 12줄)로 넓게 흩고,
-**한 프레임에 한 글자만** 쓴다(BOARD_CPF=1). 커서(캐럿)는 그리지 않는다: 커서가
-한 칸 옮겨 갈 때마다 사라진 자리와 나타난 자리 두 곳이 함께 바뀌어, 실측에서 컷
-면적을 0.00087 에서 0.00217 로 밀어올려 판서 한복판에서 화면을 갈랐다.
-
-세 값이 어긋나면 analyze 결과의 화면 수·이미지 수가 달라지므로 바로 드러난다.
-기대값은 화면 5개 / 이미지 6장(판서 화면만 두 장)이다.
-
-**오디오는 무음이다.** 트랙 자체는 있어야 split·transcribe 가 실제 강의 영상과 같은
-경로를 지난다. 소리를 넣지 않는 이유는 테스트 픽스처와 같다(커밋 0eab81b) —
-재생하면 그대로 스피커로 나간다.
-
-**결정성.** 난수·현재 시각·로케일·시스템 글꼴을 일절 쓰지 않는다. 같은 기계에서
-지우고 다시 만들면 mp4·srt 가 바이트까지 같았다(sha256 대조 확인). 기계가 바뀌면
-보이는 내용은 같지만 파일이 같다고 보장하지는 못한다 — Pillow 가 안고 다니는 글꼴이
-판올림에서 바뀔 수 있고, libx264 빌드가 다르면 압축 결과가 달라진다.
-
-사용:
-    uv run python examples/make_demo_video.py
-    uv run analysis-video analyze docs/media/demo-pipeline.mp4
-"""
+用法：uv run python examples/make_demo_video.py；随后分析 docs/media/demo-pipeline.mp4。"""
 import argparse
 from fractions import Fraction
 from pathlib import Path
@@ -63,18 +21,13 @@ from demo_style import (ACCENT, BG, HEIGHT, INK, MUTED, PANEL, RULE, WARM, WIDTH
                         text)
 
 FPS = 15
-# 오디오 표본율 — FPS 로 나누어떨어져야 비디오 프레임 하나당 오디오 한 덩어리를
-# 정확히 짝지어 넣을 수 있다(48000 / 15 = 3200).
+# 音频采样率必须能被 FPS 整除，使每个视频帧对应等长音频块（48000 / 15 = 3200）。
 SAMPLE_RATE = 48000
 
-# ─── 슬라이드 ────────────────────────────────────────────────────────────────
-# 각 슬라이드가 시작되는 시각(초). 마지막 값은 영상의 끝이다.
+# 幻灯片起始时间（秒）；最后一个值表示视频结束。
 CUTS = [0.0, 5.0, 10.0, 29.0, 35.0, 41.0]
 
-# 판서 슬라이드(CUTS 인덱스 2, 10~29초)에 한 글자씩 써 내려갈 메모. ("head"|"body", 글)
-# 내용은 이 도구의 파이프라인 그대로다 — split → transcribe → frames, 그리고
-# 화면마다 두 장. "a cut, a drift, a burst" 는 세 신호(cut_area / anchor_diff /
-# inst_diff)를 그 성질로 부른 것이다.
+# 板书幻灯片（CUTS 索引 2，10~29 秒）逐字显示的文字，格式为（head/body，文本）。内容介绍 split→transcribe→frames 及每个画面两种状态；cut、drift、burst 分别对应 cut_area、anchor_diff、inst_diff。
 BOARD_NOTES = [
     ("head", "split"),
     ("body", "audio out, video out"),
@@ -89,20 +42,15 @@ BOARD_NOTES = [
     ("body", "the screen when it appeared"),
     ("body", "and the same screen, finished"),
 ]
-BOARD_START = 11.0   # 판서를 시작하는 시각 — 슬라이드가 뜨고 1초 뒤
-BOARD_CPF = 1        # 한 프레임에 쓰는 글자 수. 위 docstring 의 cut_area 제약.
+BOARD_START = 11.0   # 幻灯片出现一秒后开始板书。
+BOARD_CPF = 1        # 每帧写入的字符数，受模块说明中的 cut_area 条件约束。
 BOARD_CHARS = sum(len(s) for _kind, s in BOARD_NOTES)
 
 FOOTER = "analysis-video / synthetic demo clip, drawn by examples/make_demo_video.py"
 
 
 def _chrome(draw: ImageDraw.ImageDraw, heading: str) -> None:
-    """모든 슬라이드에 같은 자리로 들어가는 제목줄과 푸터.
-
-    푸터를 **모든 슬라이드에서 글자까지 똑같이** 두는 것은 그림 취향이 아니라 검출
-    조건이다. 화면 아래쪽 행이 매번 바뀌면 오버레이 띠 산출(detect.overlay)이 그것을
-    번인 자막으로 보고 잘라낼 수 있다. 위쪽도 같은 이유로 첫 40px 은 여백으로 비운다.
-    """
+    """所有幻灯片共用固定位置的标题和页脚。页脚文字必须完全一致，避免底部持续变化被误判为烧录字幕条带。顶部同理，前 40px 保持空白。"""
     text(draw, (80, 64), heading, 44, INK)
     draw.rectangle((80, 124, 80 + 96, 128), fill=ACCENT)
     text(draw, (80, HEIGHT - 46), FOOTER, 19, MUTED)
@@ -134,16 +82,11 @@ def _slide_problem(draw: ImageDraw.ImageDraw) -> None:
 
 
 def _slide_board(draw: ImageDraw.ImageDraw, shown: int) -> None:
-    """판서 슬라이드. `shown` 글자까지 이미 쓰인 상태를 그린다.
-
-    오른쪽 설명 블록은 **처음부터 끝까지 그대로**다. 판서 칸만 자라야 그 화면이
-    "한 프레임도 튀지 않으면서 자란다"는 예시가 되기 때문이고, 덤으로 판이 아직
-    비어 있는 첫 프레임도 내용량 게이트(overlay.content_area)를 넉넉히 넘긴다.
-    """
+    """绘制已显示 shown 个字符的板书状态。右侧说明从头到尾保持不变，只让板书区域增长；这也保证最初的空板帧能通过内容量筛选。"""
     _chrome(draw, "What this tool does")
     draw.rectangle((80, 176, 740, HEIGHT - 96), fill=PANEL)
     for i, (kind, line) in enumerate(BOARD_NOTES):
-        before = shown - sum(len(s) for _k, s in BOARD_NOTES[:i])  # 이 줄에 쓴 글자 수
+        before = shown - sum(len(s) for _k, s in BOARD_NOTES[:i])  # 此行已写入的字符数
         n = max(0, min(len(line), before))
         if not n:
             continue
@@ -193,10 +136,7 @@ def _slide_repro(draw: ImageDraw.ImageDraw) -> None:
 
 
 def state_at(t: float) -> tuple:
-    """이 시각의 화면 상태를 나타내는 열쇠 — 같은 열쇠면 같은 그림이다.
-
-    500장 넘는 프레임 대부분이 앞 프레임과 똑같으므로, 열쇠로 캐시해 두면 그리기가
-    글자 수만큼만 일어난다."""
+    """表示当前画面状态的缓存键：键相同则图片相同。多数帧与上一帧一致，按键缓存可将绘制次数减少到字符变化次数。"""
     idx = max(i for i, c in enumerate(CUTS[:-1]) if t >= c)
     if idx != 2:
         return (idx, 0)
@@ -204,7 +144,7 @@ def state_at(t: float) -> tuple:
     return (idx, min(BOARD_CHARS, written))
 
 
-# 슬라이드 순서. 판서 슬라이드(인덱스 2)만 인자가 하나 더 필요해 render 가 따로 부른다.
+# 幻灯片顺序。板书页（索引 2）需要额外参数，由 render 单独调用。
 STATIC_SLIDES = {0: _slide_title, 1: _slide_problem, 3: _slide_output, 4: _slide_repro}
 
 
@@ -220,9 +160,7 @@ def render(state: tuple) -> Image.Image:
     return img
 
 
-# ─── 자막 ────────────────────────────────────────────────────────────────────
-# (시작, 끝, 텍스트). 화면에 떠 있는 것을 말로 풀어 주는 강의 대사 형태다 —
-# 자막 사다리(stt.subtitles)가 이것을 그대로 전사로 채택하고 whisper 는 돌지 않는다.
+# 字幕条目为（开始、结束、文本），以讲解对白描述屏幕内容。字幕选择流程会直接采用这些字幕，不运行 Whisper。
 CUES = [
     (0.4, 2.7, "This clip was drawn by a script, so it is free to share."),
     (2.9, 4.8, "It shows what analysis-video pulls out of a lecture."),
@@ -252,26 +190,21 @@ def _srt_time(t: float) -> str:
 def write_srt(path: Path) -> None:
     blocks = [f"{i}\n{_srt_time(a)} --> {_srt_time(b)}\n{s}\n"
               for i, (a, b, s) in enumerate(CUES, start=1)]
-    # 줄바꿈을 LF 로 고정한다 — 윈도우에서 만들면 CRLF 가 섞여 같은 스크립트가
-    # 다른 파일을 내놓는다(파서는 둘 다 읽지만 결정성이 깨진다).
+    # 固定使用 LF；避免 Windows 写入 CRLF，破坏相同脚本输出的二进制一致性。
     path.write_text("\n".join(blocks), encoding="utf-8", newline="\n")
 
 
-# ─── 인코딩 ──────────────────────────────────────────────────────────────────
+# 编码
 def encode(path: Path) -> None:
     duration = CUTS[-1]
     n_frames = round(duration * FPS)
     samples_per_frame = SAMPLE_RATE // FPS
 
     out = av.open(str(path), "w")
-    # 스트림은 첫 mux(=헤더 기록) 전에 모두 선언해야 한다.
+    # 必须在第一次 mux（写入容器头）之前声明所有流。
     vs = out.add_stream("libx264", rate=FPS)
     vs.width, vs.height, vs.pix_fmt = WIDTH, HEIGHT, "yuv420p"
-    # 키프레임 간격이 파일 크기를 지배한다 — 정지 슬라이드는 키프레임 한 장이
-    # 나머지 1초치보다 비싸다. 실측(이 클립의 34초 판, 720p, crf 20): 1초 간격
-    # 1,173KB / 8초 간격 332KB. 장면 전환 검출(scenecut, x264 기본값)은 켜 둔다: 그래야
-    # 슬라이드가 바뀌는 자리에 키프레임이 놓여 그 시각을 찍을 때 탐색이 짧다.
-    # tune=stillimage 는 정지 화면용 양자화 — 글자 획이 뭉개지지 않게 한다.
+    # 静态幻灯片的关键帧间隔显著影响文件大小：34 秒、720p、crf 20 的样例，1 秒间隔约 1173KB，8 秒间隔约 332KB。保留 x264 默认的 scenecut 检测，使换页处有关键帧、便于定位；tune=stillimage 采用适合静态图的量化，减少文字模糊。
     vs.options = {"crf": "20", "preset": "veryslow", "tune": "stillimage",
                   "x264-params": f"keyint={FPS * 8}:min-keyint={FPS}"}
     audio = out.add_stream("aac", rate=SAMPLE_RATE)
@@ -284,15 +217,14 @@ def encode(path: Path) -> None:
     for i in range(n_frames):
         state = state_at(i / FPS)
         if state not in cache:
-            cache.clear()  # 상태는 단조 진행이라 직전 것만 남기면 된다
+            cache.clear()  # 状态单调推进，只需缓存上一状态。
             cache[state] = np.asarray(render(state))
         vf = av.VideoFrame.from_ndarray(cache[state], format="rgb24")
         vf.pts = i
         for packet in vs.encode(vf):
             out.mux(packet)
 
-        # 오디오는 비디오 프레임마다 같은 길이로 끼워 넣는다 — 뒤에 몰아서 넣으면
-        # 재생기가 파일 전체를 버퍼링해야 소리가 시작된다.
+        # 按视频帧交错写入等长音频块，避免集中在末尾导致播放器必须缓冲整个文件才有声音。
         af = av.AudioFrame.from_ndarray(silence, format="flt", layout="mono")
         af.sample_rate = SAMPLE_RATE
         af.pts = i * samples_per_frame
@@ -312,14 +244,13 @@ def main() -> int:
     default_out = Path(__file__).resolve().parent.parent / "docs" / "media"
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=default_out,
-                    help=f"산출물을 둘 디렉터리 (기본: {default_out})")
-    ap.add_argument("--name", default="demo-pipeline", help="파일 이름(확장자 제외)")
+                    help=f"输出目录（默认：{default_out}）")
+    ap.add_argument("--name", default="demo-pipeline", help="文件名（不含扩展名）")
     args = ap.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)
     video = args.out / f"{args.name}.mp4"
-    # 자막은 영상 **바로 옆에** 같은 어간으로 둔다 — 그 자리에 있어야 자막 사다리가
-    # 사이드카 후보로 집어 whisper 없이 전사가 끝난다(stt.subtitles.sidecar_candidates).
+    # 字幕与视频放在同一目录并使用相同文件名主体，使 sidecar_candidates 能找到它并跳过 Whisper。
     srt = args.out / f"{args.name}.en.srt"
 
     encode(video)

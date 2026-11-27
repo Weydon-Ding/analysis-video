@@ -1,12 +1,10 @@
 # analysis-video-gui
 
-**Desktop GUI for reviewing [`analysis-video`](https://pypi.org/project/analysis-video/)
+**Desktop GUI for reviewing [`analysis-video`](https://github.com/Weydon-Ding/analysis-video/tree/main/packages/core)
 output and tuning its scene-change detection.** A hub plus several independent OS windows
 (no docking).
 
-[![PyPI](https://img.shields.io/pypi/v/analysis-video-gui)](https://pypi.org/project/analysis-video-gui/)
-[![Python](https://img.shields.io/pypi/pyversions/analysis-video-gui)](https://pypi.org/project/analysis-video-gui/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/hwanyong/analysis-video/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Weydon-Ding/analysis-video/blob/main/LICENSE)
 
 The CLI is the product; this is the verification tool. It exists to answer "did the
 detector pick the right frames, and is the dialogue aligned?" by eye. The two are
@@ -17,12 +15,12 @@ a dependency.
 ## Install
 
 ```bash
-uvx analysis-video-gui@latest <video or .analysis path>   # run without installing
-uv tool install analysis-video-gui                        # install as a global command
+uvx --with "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" --from "analysis-video-gui @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/gui" analysis-video-gui <video or .analysis path>   # run without installing
+uv tool install --with "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" "analysis-video-gui @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/gui"                        # install as a global command
 ```
 
-Keep the `@latest`: without it `uvx` reuses whatever version it resolved the first time,
-and you would keep running the old one after a release.
+Both packages are installed from the pushed `main` branch. Update with
+`uv tool upgrade analysis-video-gui`, or add `--refresh` to `uvx` for a one-off run.
 
 First run downloads about 111MB of Qt **on top of the core's own download** (108MB on
 macOS, 165MB on Linux — the core is a required dependency). Afterwards it starts from
@@ -74,9 +72,9 @@ current Qt requires macOS 13 or newer.
 
 ## Links
 
-- **Source & issues**: https://github.com/hwanyong/analysis-video
-- **한국어 문서**: https://github.com/hwanyong/analysis-video/blob/main/README.ko.md
-- **Core CLI**: https://pypi.org/project/analysis-video/
+- **Source & issues**: https://github.com/Weydon-Ding/analysis-video
+- **简体中文文档**: https://github.com/Weydon-Ding/analysis-video/blob/main/README.zh.md
+- **Core CLI**: https://github.com/Weydon-Ding/analysis-video/tree/main/packages/core
 
 ## License
 
