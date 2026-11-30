@@ -114,6 +114,64 @@ def test_gate_params_are_recorded(stub_pipeline, tmp_path):
     assert p["body_band"] == [0.0, 1.0], "无字幕带时整图都是正文"
     # 记录读取副本长边参数，改尺寸需要重建并可追溯。
     assert p["read_long_edge"] == 768
+    assert p["sharpness_threshold"] is None
+    assert all("sharpness" not in c for c in r["records"])
+
+
+def test_sharpness_distinguishes_blur_and_ignores_overlay(tmp_path):
+    from PIL import ImageFilter
+
+    pixels = ((np.indices((128, 128)).sum(axis=0) // 8 % 2) * 255).astype(np.uint8)
+    image = Image.fromarray(pixels)
+    sharp, blurred = tmp_path / "sharp.png", tmp_path / "blurred.png"
+    image.save(sharp)
+    image.filter(ImageFilter.GaussianBlur(3)).save(blurred)
+    assert frames_mod.sharpness_score(sharp) > frames_mod.sharpness_score(blurred)
+    pixels[:64] = 128
+    Image.fromarray(pixels).save(sharp)
+    assert frames_mod.sharpness_score(sharp) > 0
+    assert frames_mod.sharpness_score(sharp, (0.0, 0.5)) == 0
+
+
+@pytest.mark.parametrize("threshold", [0.0, 100.0])
+def test_optional_sharpness_preserves_evidence(stub_pipeline, monkeypatch, tmp_path, threshold):
+    scores = iter([50.0, 100.0, 150.0])
+    monkeypatch.setattr(frames_mod, "sharpness_score", lambda *a: next(scores))
+    out = tmp_path / "quality.analysis"
+    result = frames_mod.build_frames(tmp_path / "v.mkv", out,
+                                     sharpness_threshold=threshold)
+    records = result["records"]
+    assert [c["sharpness"] for c in records] == [50.0, 100.0, 150.0]
+    rejected = [c for c in records if c["status"] == "rejected"]
+    assert len(rejected) == (1 if threshold else 0)
+    assert result["images"]["count"] == 3 - len(rejected)
+    assert len(list((out / "read").glob("*.jpg"))) == 3 - len(rejected)
+    for c in rejected:
+        assert c["reject_reason"] == "sharpness(<100.0)"
+        assert (out / c["image"]).is_file()
+        assert "rejected/" in c["image"]
+    assert result["params"]["sharpness_threshold"] == threshold
+
+
+@pytest.mark.parametrize("command", ["frames", "analyze"])
+def test_cli_sharpness_option(command):
+    from analysis_video import cli
+
+    args = cli.build_parser().parse_args([command, "v.mkv", "--sharpness-threshold", "100"])
+    assert cli._thresholds(args)["sharpness_threshold"] == 100.0
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf"])
+def test_invalid_sharpness_rejected_before_processing(tmp_path, value):
+    from analysis_video import cli
+    from analysis_video.errors import CliError
+
+    with pytest.raises(CliError):
+        cli.build_parser().parse_args(["frames", "v.mkv", "--sharpness-threshold", value])
+    with pytest.raises(ValueError):
+        frames_mod.build_frames(tmp_path / "v.mkv", tmp_path / "unused",
+                                sharpness_threshold=float(value))
+    assert not (tmp_path / "unused").exists()
 
 
 def test_read_copies_are_made_and_counted(stub_pipeline, tmp_path):
@@ -195,6 +253,80 @@ def test_cli_thresholds_reach_build_frames(monkeypatch, tmp_path):
                       "cut_area_threshold": 0.01, "read_long_edge": 512}
     # read-long-edge 为整数像素，不是浮点阈值。
     assert isinstance(passed["read_long_edge"], int)
+
+
+@pytest.mark.parametrize("command", ["analyze", "frames"])
+@pytest.mark.parametrize("video_type,cut,width", [
+    (None, 0.002, 768),
+    ("lecture_slides", 0.002, 768),
+    ("screen_recording", 0.002, 1280),
+    ("talking_head", 0.01, 768),
+])
+def test_video_presets(command, video_type, cut, width):
+    from analysis_video import cli
+
+    argv = [command, "v.mkv"]
+    if video_type:
+        argv += ["--video-type", video_type]
+    params = cli._thresholds(cli.build_parser().parse_args(argv))
+    assert params["cut_area_threshold"] == cut
+    assert params["read_long_edge"] == width
+    assert params["anchor_threshold"] == frames_mod.DEFAULT_ANCHOR_THRESHOLD
+    assert params["rate_threshold"] == frames_mod.DEFAULT_RATE_THRESHOLD
+    assert params.get("video_type") == video_type
+    assert "sharpness_threshold" not in params
+
+
+@pytest.mark.parametrize("preset_first", [True, False])
+@pytest.mark.parametrize("video_type", ["talking_head", "screen_recording"])
+def test_explicit_defaults_and_zero_override_preset(preset_first, video_type):
+    from analysis_video import cli
+
+    preset = ["--video-type", video_type]
+    explicit = ["--cut-area-threshold", "0.002", "--read-long-edge", "768",
+                "--anchor-threshold", "0.03", "--rate-threshold", "0.004",
+                "--sharpness-threshold", "0"]
+    args = cli.build_parser().parse_args(["frames", "v.mkv"] +
+                                         (preset + explicit if preset_first else explicit + preset))
+    assert cli._thresholds(args) == {
+        "video_type": video_type, "cut_area_threshold": 0.002, "read_long_edge": 768,
+        "anchor_threshold": 0.03, "rate_threshold": 0.004, "sharpness_threshold": 0,
+    }
+
+
+def test_preset_reaches_output_and_does_not_leak(stub_pipeline, tmp_path):
+    from analysis_video import cli
+
+    out = tmp_path / "preset.analysis"
+    video = tmp_path / "v.mkv"
+    transcript = {"backend": "none", "model": None, "text": "", "segments": []}
+    parser = cli.build_parser()
+    params = cli._thresholds(parser.parse_args(["frames", str(video),
+                                                "--video-type", "screen_recording"]))
+    cli._run_unit(video, video, out, None, transcript, 10.0, params)
+    unit = out / "runs" / "full"
+    assert (unit / "report.html").is_file()
+    for name in ("frames.json", "metadata.json"):
+        saved = json.loads((unit / name).read_text(encoding="utf-8"))["params"]
+        assert saved["video_type"] == "screen_recording"
+        assert saved["read_long_edge"] == 1280
+        assert saved["sharpness_threshold"] is None
+    assert Image.open(next((unit / "read").glob("*.jpg"))).size == (960, 540)
+    assert params["video_type"] == "screen_recording", "多 run 不能消费掉预设参数"
+    defaults = cli._thresholds(parser.parse_args(["frames", str(video)]))
+    cli._run_unit(video, video, out, None, transcript, 10.0, defaults)
+    saved = json.loads((unit / "frames.json").read_text(encoding="utf-8"))["params"]
+    assert "video_type" not in saved
+    assert saved["read_long_edge"] == 768
+    assert Image.open(next((unit / "read").glob("*.jpg"))).size == (768, 432)
+
+
+def test_unknown_video_type_is_input_error():
+    from analysis_video import cli
+    from analysis_video.errors import CliError
+
+    with pytest.raises(CliError):
+        cli.build_parser().parse_args(["frames", "v.mkv", "--video-type", "unknown"])
 
 
 def test_cli_defaults_come_from_the_library():

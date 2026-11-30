@@ -36,6 +36,14 @@ uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.g
 your machine. The tool itself performs no interpretation — reading `context.md` and deciding
 what the content means is your AI agent's job.
 
+## 自动生成解析报告
+
+`analyze` 或 `frames` 完成后，各 `runs/<run>/` 同时生成供 Agent 使用的 `context.md`、JSON、截图，以及供用户浏览的 `report.html`。按需补帧后自动刷新 HTML。Agent 阅读材料后仍通过 review 保存分析。
+
+报告内嵌截图，默认引用原视频，支持图文时间线、筛选、放大、转录搜索和明暗模式。只重建报告可运行 `analysis-video report <视频> --run full`。
+
+默认刷新 run 内的报告；`--out` 指定解析目录，`--output` 另存为 HTML（覆盖需 `--force`），`--embed-video` 将原视频一并内嵌。报告生成失败会保留解析材料，按返回的 `next.command` 重试即可。
+
 ## What the output looks like
 
 ```markdown
@@ -58,6 +66,15 @@ context-window measure, not a disk one — measured, a copy costs **4.17× fewer
 the original frame. `context.md` opens by stating the copy size, the image count, and
 roughly what opening all of them costs, and `metadata.json` carries the same as an `images`
 block (`count`, `tokens`, `long_edge`, `read_dir`, `rule`).
+
+## 视频类型预设
+
+`analyze`、`frames` 支持 `--video-type lecture_slides|screen_recording|talking_head`。
+图解/幻灯片沿用默认值，录屏将阅读副本长边设为 1280，口播将变化面积阈值设为 0.01。
+显式参数优先于预设；默认不分类，不开启清晰度过滤。口播预设可能遗漏小图解，
+这些参数是待验证的起点。预设和最终值写入 `frames.json`、`metadata.json`。
+
+例如：`analysis-video frames demo.mp4 --video-type screen_recording --read-long-edge 1024`。
 
 ## Why frames *and* transcript
 
@@ -167,6 +184,9 @@ analysis-video analyze lecture.mp4 --range 120-300 --range 900-1200
 # After reading context.md, pull a frame the detector had no reason to pick
 analysis-video frame lecture.mp4 --at 421.8 --reason "why this moment matters"
 
+# Rebuild the browser report from existing materials
+analysis-video report lecture.mp4
+
 # Store the analysis your agent wrote from context.md (body on stdin)
 analysis-video review lecture.mp4 --write - < analysis.md
 
@@ -177,7 +197,7 @@ analysis-video clean lecture.mp4 --level images
 analysis-video doctor
 ```
 
-Commands: `analyze` · `split` · `transcribe` · `frames` · `frame` · `review` · `clean` ·
+Commands: `analyze` · `split` · `transcribe` · `frames` · `frame` · `report` · `review` · `clean` ·
 `status` · `doctor` · `agent-guide` · `install-skill` · `debug-report`
 
 **`review` is where the pipeline actually ends.** `context.md` is the material; the
@@ -197,7 +217,7 @@ and reports what exists plus what each level frees and costs. Levels are cumulat
 `cache` drops `video.mkv` (no cost — extraction falls back to the original video, verified
 byte-identical), `images` also drops `runs/*/frames/` (you lose the GUI and pixel-level
 checking; `context.md` still reads, since it points at `read/`). Never removed at any
-level: `reviews/`, `transcript.json`, `runs/*/read/`, `runs/*/requested/`, the JSON and
+level: `report.html`, `reviews/`, `transcript.json`, `runs/*/read/`, `runs/*/requested/`, the JSON and
 Markdown records, and the detection caches. Worth knowing before you start: the analysis
 directory runs **1.9–2.8× the size of the video**, about **4.48MB per minute** — roughly
 0.27GB for a one-hour lecture. (5.85MB/min before the intermediate audio file was dropped,

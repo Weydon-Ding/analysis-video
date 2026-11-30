@@ -4,6 +4,7 @@
 
 候选不能静默消失：淘汰图片进入 frames/rejected/ 并记录原因，合并时保留来源。文件名使用序号，避免时间四舍五入碰撞。先识别峰值事件，再在事件附近选择截图位置。测量缓存不包含判定阈值，改阈值无需重新解码。"""
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,16 @@ RECOMMENDED_CUT_AREA_THRESHOLD = 0.010
 ANCHOR_RESET_THRESHOLD = 0.02
 CUT_RESET_THRESHOLD = 0.02
 RATE_SETTLE_THRESHOLD = 0.0015
+
+
+def sharpness_score(img_path: Path, band: tuple[float, float] = (0.0, 1.0)) -> float:
+    """原分辨率正文区域的灰度拉普拉斯方差；分数受分辨率和纹理影响。"""
+    with adaptive._without_avdevice_noise():
+        import cv2
+    with Image.open(img_path) as image:
+        rgb = np.asarray(image.convert("RGB"))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    return float(cv2.Laplacian(overlay.crop(gray, band), cv2.CV_64F).var())
 
 
 def _gray_for_compare(img_path: Path, w: int = 400, h: int = 225) -> np.ndarray:
@@ -126,10 +137,14 @@ def build_frames(video_path: Path, out_dir: Path, *,
                  cut_area_threshold: float = DEFAULT_CUT_AREA_THRESHOLD,
                  read_long_edge: int = budget.READ_LONG_EDGE,
                  blank_area_threshold: float = 0.001,
-                 pair_dup_threshold: float = 0.93) -> dict:
+                 pair_dup_threshold: float = 0.93,
+                 sharpness_threshold: float | None = None) -> dict:
     """out_dir 是分析单位目录，cache_dir 存放检测缓存。
 
 全视频仅检测一次，各分析单位按自己的 window 过滤。分段重复检测会浪费解码；单独裁剪解码还会打乱信号测量与 AdaptiveDetector 共用的帧编号空间，曾造成 397 秒偏差。"""
+    if sharpness_threshold is not None and (
+            not math.isfinite(sharpness_threshold) or sharpness_threshold < 0):
+        raise ValueError("sharpness_threshold 必须是非负有限数值")
     cache_dir = cache_dir if cache_dir is not None else out_dir
     frames_dir = out_dir / "frames"
     rejected_dir = frames_dir / "rejected"
@@ -198,7 +213,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
     def gate(c: dict, img: Path) -> None:
         """提取后进行内容量筛选，更新候选判定及 records/accepted。
 
-只淘汰空白画面，不做全局去重：重复画面仍可能有意义，保留较早帧、删除较晚帧会丢失板书完成状态。内容量仅测量排除字幕带后的正文。
+默认只淘汰空白画面，可选按清晰度阈值筛选，不做全局去重。内容量和清晰度均测量排除字幕带后的正文。
 
 读取副本与原图在同次解码中生成；候选淘汰时删除副本，确保 read/ 数量准确反映全量读取成本。"""
         c["image"] = img.relative_to(out_dir).as_posix()
@@ -213,12 +228,20 @@ def build_frames(video_path: Path, out_dir: Path, *,
         area = overlay.content_area(overlay.crop(_gray_for_compare(img), band))
         c["yavg"] = round(media.yavg(img), 2)
         c["content_area"] = round(area, 4)
+        reject_reason = None
+        if sharpness_threshold is not None:
+            score = sharpness_score(img, band)
+            c["sharpness"] = score
+            if score < sharpness_threshold:
+                reject_reason = f"sharpness(<{sharpness_threshold})"
         if area <= blank_area_threshold:
+            reject_reason = f"blank(<={blank_area_threshold})"
+        if reject_reason is not None:
             rejected_dir.mkdir(parents=True, exist_ok=True)
             dst = rejected_dir / img.name
             img.rename(dst)
             read_img.unlink(missing_ok=True)
-            c.update(status="rejected", reject_reason=f"blank(<={blank_area_threshold})",
+            c.update(status="rejected", reject_reason=reject_reason,
                      image=dst.relative_to(out_dir).as_posix())
             records.append(c)
             return
@@ -247,6 +270,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
             "read_long_edge": read_long_edge,
             "blank_area_threshold": blank_area_threshold,
             "pair_dup_threshold": pair_dup_threshold,
+            "sharpness_threshold": sharpness_threshold,
             "body_band": [round(band[0], 3), round(band[1], 3)],
         },
     }

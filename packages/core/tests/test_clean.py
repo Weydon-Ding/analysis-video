@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from analysis_video import clean, review
+from analysis_video import clean
 
 
 def _analysis(tmp_path):
@@ -19,8 +19,9 @@ def _analysis(tmp_path):
         (unit / sub).mkdir(parents=True, exist_ok=True)
         (unit / sub / name).write_bytes(blob)
     (unit / "metadata.json").write_text("{}", encoding="utf-8")
+    (unit / "report.html").write_text("<html></html>", encoding="utf-8")
     (unit / "context.md").write_text("# c\n", encoding="utf-8")
-    rev = review.review_path(tmp_path, "full")
+    rev = tmp_path / "reviews/full.md"
     rev.parent.mkdir(parents=True, exist_ok=True)
     rev.write_text("\ubd84\uc11d\ubb38\n", encoding="utf-8")
     return tmp_path
@@ -33,6 +34,7 @@ PROTECTED = [
     "runs/full/requested/req_0042.10.jpg",  # 附带理由的用户截图请求。
     "runs/full/metadata.json",
     "runs/full/context.md",
+    "runs/full/report.html",
     "detect_signals.npz",               # 重建需要全视频解码。
     "detect_adaptive.json",
 ]

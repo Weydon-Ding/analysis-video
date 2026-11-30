@@ -11,7 +11,7 @@ from .errors import EXIT_INPUT, EXIT_ORDER, CliError
 
 
 def write_text_atomic(path: Path, text: str) -> None:
-    """以临时文件加 os.replace 原子写入所有文本。context.md 是 review 指纹来源，半写文件会产生错误哈希，误判有效报告已过期。"""
+    """以临时文件加 os.replace 原子写入文本，避免中断留下半写文件。"""
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
@@ -88,7 +88,7 @@ def check_video(path: Path) -> Path:
 def resolve_target(path: Path, out: Path | None = None) -> tuple[Path, Path]:
     """将目标解析为（源视频，分析目录）。
 
-接受视频或已有 .analysis 目录；分析后的 status/review/frame/clean 操作可直接使用产物目录，原视频路径已在 state.json 中。目录目标不能同时指定 --out，以免两个输出位置产生歧义或被静默忽略。"""
+接受视频或已有 .analysis 目录；分析后的 status/report/frame/clean 操作可直接使用产物目录，原视频路径已在 state.json 中。目录目标不能同时指定 --out，以免两个输出位置产生歧义或被静默忽略。"""
     if not path.is_dir():
         video = check_video(path)
         return video, resolve_out(video, out)
@@ -226,7 +226,7 @@ def build_metadata(video_path: Path, transcript: dict, build: dict,
         "window": build["window"],
         # 画面区间列表保留无图片的画面，否则其对白也会丢失，实测损失曾达 64%。
         "screens": [[round(a, 2), round(b, 2)] for a, b in screens],
-        # 读取副本的目录、数量和成本来自 budget.summary，供 context 图片引用和 next.cost 使用。无默认值；缺失的旧格式应由模式检查拒绝。
+        # 读取副本的目录、数量和成本来自 budget.summary，供 context 图片引用和 next.artifacts[].cost 使用。无默认值；缺失的旧格式应由模式检查拒绝。
         "images": build["images"],
         "frames": frames,
         "rejected": rejected_out,

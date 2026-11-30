@@ -1,0 +1,145 @@
+"""将 analysis-video 的解析结果导出为独立 HTML 查看器。"""
+from __future__ import annotations
+
+import base64
+import html
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import tempfile
+
+from PIL import Image
+
+from . import budget
+
+
+TEMPLATE = Path(__file__).resolve().parent / "templates/analysis-report.html"
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def resolve_run(directory: Path, run: str) -> Path:
+    directory = directory.resolve(strict=True)
+    if (directory / "metadata.json").is_file():
+        return directory
+    unit = (directory / "runs" / run).resolve()
+    if not unit.is_relative_to(directory / "runs") or not (unit / "metadata.json").is_file():
+        raise ValueError("找不到指定分析单元的 metadata.json")
+    return unit
+
+
+def build_data(unit: Path) -> dict:
+    metadata = read_json(unit / "metadata.json")
+    if metadata.get("schema") != "analysis-video/metadata@3":
+        raise ValueError("暂只支持 analysis-video/metadata@3")
+    detailed = unit / "frames.json"
+    if detailed.exists():
+        records = read_json(detailed)["records"]
+    else:
+        records = [{**r, "status": "accepted"} for r in metadata["frames"]]
+        records += [{**r, "status": "rejected"} for r in metadata.get("rejected", [])]
+    records = [dict(r) for r in records]
+    for request in metadata.get("requested", []):
+        screen = next((i for i, (a, b) in enumerate(metadata["screens"])
+                       if a <= request["time"] <= b), None)
+        records.append({**request, "status": "accepted", "sources": ["requested"],
+                        "screen": screen})
+    records = sorted(records, key=lambda r: r["time"])
+    images = {}
+    for record in records:
+        relative = record.get("image")
+        if not relative or relative in images:
+            continue
+        image_path = (unit / relative).resolve()
+        if not image_path.is_relative_to(unit):
+            raise ValueError(f"图片超出分析目录：{relative}")
+        if (not image_path.exists() and not (unit / "frames").exists()
+                and Path(relative).parts[0] == "frames"):
+            if record.get("status") == "rejected":
+                record["image_note"] = "原图已清理"
+                continue
+            image_path = (unit / budget.READ_DIRNAME / Path(relative).name).resolve()
+            if not image_path.is_relative_to(unit):
+                raise ValueError(f"图片超出分析目录：{relative}")
+            record["image_note"] = "阅读副本"
+        with Image.open(image_path) as image:
+            mime = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp",
+                    "GIF": "image/gif"}.get(image.format)
+            image.verify()
+        if mime is None:
+            raise ValueError(f"不支持的图片格式：{relative}")
+        images[relative] = f"data:{mime};base64," + base64.b64encode(image_path.read_bytes()).decode("ascii")
+    sections = [{"index": i, "start": a, "end": b, "frames": [], "segments": []}
+                for i, (a, b) in enumerate(metadata["screens"])]
+    for i, record in enumerate(records):
+        record["id"] = i
+        screen = record.get("screen")
+        if record.get("status") == "accepted" and isinstance(screen, int) and 0 <= screen < len(sections):
+            sections[screen]["frames"].append(i)
+    start, end = metadata["window"]
+    segments = []
+    for segment in metadata["transcript"]["segments"]:
+        if segment["end"] <= start or segment["start"] >= end:
+            continue
+        item = {"start": segment["start"], "end": segment["end"], "text": segment["text"]}
+        segments.append(item)
+        if sections:
+            owner = max(sections, key=lambda s: max(0, min(s["end"], item["end"]) - max(s["start"], item["start"])))
+            owner["segments"].append(len(segments) - 1)
+    return {"title": Path(metadata["source"]["file"]).name,
+            "duration": metadata["source"]["duration"], "window": [start, end],
+            "run": unit.name, "sections": sections, "records": records, "images": images,
+            "segments": segments, "params": metadata.get("params", {}),
+            "transcriptSource": metadata["transcript"].get("backend", "未知"),
+            "hasDecisions": detailed.exists(), "video": "", "videoEmbedded": False}
+
+
+def export_report(directory: Path, output: Path, *, run: str = "full",
+                  video: Path | None = None, embed_video: bool = False,
+                  title: str | None = None, force: bool = False) -> dict:
+    unit = resolve_run(directory, run)
+    output = output.resolve()
+    if output.suffix.lower() != ".html":
+        raise ValueError("输出文件须为 .html")
+    if output.exists() and not force:
+        raise ValueError("输出已存在；明确更新时使用 --force")
+    data = build_data(unit)
+    recorded_source = Path(read_json(unit / "metadata.json")["source"]["file"])
+    if video is not None and video.resolve() != recorded_source.resolve():
+        raise ValueError("指定视频与 metadata.json 记录的源视频不同")
+    source = video or recorded_source
+    if title:
+        data["title"] = title
+    if source.is_file():
+        source = source.resolve()
+        mime = mimetypes.guess_type(source.name)[0] or "video/mp4"
+        if embed_video:
+            data["video"] = f"data:{mime};base64," + base64.b64encode(source.read_bytes()).decode("ascii")
+            data["videoEmbedded"] = True
+        else:
+            try:
+                from urllib.parse import quote
+                data["video"] = quote(Path(os.path.relpath(source, output.parent)).as_posix(), safe="/")
+            except ValueError:
+                data["video"] = source.as_uri()
+    elif embed_video or video is not None:
+        raise ValueError(f"找不到原视频：{source}")
+    document = TEMPLATE.read_text(encoding="utf-8")
+    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    replacements = {"__REPORT_TITLE__": html.escape(data["title"], quote=True), "__REPORT_DATA__": payload}
+    document = re.sub(r"__REPORT_TITLE__|__REPORT_DATA__", lambda match: replacements[match[0]], document)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".report-", dir=output.parent) as folder:
+        temporary = Path(folder) / output.name
+        temporary.write_text(document, encoding="utf-8")
+        if force:
+            os.replace(temporary, output)
+        else:
+            os.link(temporary, output)
+    return {"ok": True, "path": str(output), "run": str(unit),
+            "screens": len(data["sections"]), "frames": len(data["records"]),
+            "video_embedded": data["videoEmbedded"], "bytes": output.stat().st_size}

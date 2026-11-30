@@ -1,5 +1,6 @@
 """`analysis-video agent-guide` 输出到 stdout 的 Agent 使用指南。正文保留英文以适配不同 Agent；可写入 AGENTS.md、CLAUDE.md 或 .clinerules。默认值和可选值用 `@…@` 占位符从实际常量注入，避免文档与实现漂移。test_agent_guide.py 对照参数解析器检查遗漏。"""
 from .budget import READ_LONG_EDGE
+from .presets import guide_table
 from .frames import (DEFAULT_ANCHOR_THRESHOLD, DEFAULT_CUT_AREA_THRESHOLD,
                      DEFAULT_RATE_THRESHOLD, RECOMMENDED_CUT_AREA_THRESHOLD)
 from .review import MAX_BYTES as REVIEW_MAX_BYTES
@@ -257,7 +258,7 @@ EOF
 ```
 
 Step 1 runs everything mechanical (split → transcribe → detect → capture) and
-stops when `context.md` is ready. No step in the middle is yours.
+stops when `context.md` and `report.html` are ready. No step in the middle is yours.
 
 **The pipeline does not end there.** `context.md` is the material, not the
 answer: what the user asked for is your reading of the lecture, and if it stays
@@ -368,12 +369,13 @@ analysis-video analyze <video> [--out DIR]
     [--model SIZE] [--stt-backend NAME] [--language CODE]
     [--range A-B ...] [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
+    [--sharpness-threshold F] [--video-type TYPE]
     [--until split|transcribe|frames]
 ```
 
 - `--until` — where to stop. `split` returns once the video resource and the
   subtitle tracks are separated out, `transcribe` after transcript.json,
-  `frames` (the default) goes all the way to `context.md`.
+  `frames` (the default) generates `context.md`, JSON, screenshots and `report.html`.
 - It stops at `context.md` by design; the step after it is yours to take —
   read that file and record what you make of it with `review`.
 - Nothing here has to be told where the dialogue comes from: the source ladder
@@ -455,12 +457,20 @@ analysis-video transcribe <video> [--out DIR] [--transcript PATH]
   re-runs the choice. Without the flag nothing is compared — a transcript is
   never re-examined because the machine's locale moved.
 
+### report — HTML 查看器
+
+`analyze`、`frames` 完成后自动生成每个 run 的 `report.html`，`frame --at` 后自动刷新，按需截图保留其来源和理由。图片内嵌，视频默认引用原文件。原图已清理时使用 read/ 副本，淘汰原图仅保留记录和原因。
+
+已有材料可执行 `analysis-video report <video> [--out DIR] [--run NAME]`，默认刷新 run 内的报告，不重新解析。`--output PATH` 另存为 HTML，覆盖已有另存文件需 `--force`；`--embed-video` 一并内嵌原视频，`--title` 指定标题。
+
+报告生成失败保留解析材料并返回 `report_error`；缺失或过期时 `next.command` 指向 `report`。`next.artifacts[].context` 供 Agent 阅读，`report` 供用户浏览。Agent 仍按 next 指引通过 review 保存分析。理解视频内容时读取 context.md、JSON 和截图；report.html 只向用户提供链接，明确调试 HTML 时除外。
+
 ### frames — detection + capture + context.md (needs transcribe)
 
 ```
 analysis-video frames <video> [--out DIR] [--range A-B ...]
     [--anchor-threshold F] [--rate-threshold F] [--cut-area-threshold F]
-    [--read-long-edge PIXELS]
+    [--read-long-edge PIXELS] [--sharpness-threshold F] [--video-type TYPE]
 ```
 
 Each run directory is emptied and rebuilt, so re-running with different
@@ -603,7 +613,7 @@ analysis-video status <video> [--out DIR]
 
 Takes no other flags, and runs nothing. Reports the source file it is bound to,
 the per-stage completion state read from `state.json`, and `runs[]` — one entry
-per analysis unit with the absolute path of its `context.md` and the state of
+per analysis unit with the absolute paths of `context.md` and `report.html` and the state of
 its `review` (`missing` | `unreadable` | `stale` | `current`). `next` closes it
 with the single thing to do now. This is the cheapest way to re-enter a job you
 did not start yourself: one call tells you whether to build, to read, or to
@@ -829,6 +839,29 @@ to 0.5 s and is clipped to its duration; further than that is
 are deduplicated and units are sorted by start time, but overlapping ranges are
 **never** merged — see "Analysing only part of a video".
 
+### `--video-type TYPE` — analyze, frames
+
+@VIDEO_PRESETS@
+
+未指定时沿用默认参数。优先级为显式参数 > 类型预设 > 默认值，与选项顺序无关。
+预设不更换检测器，不开启清晰度过滤；名称和最终参数写入每个 run 的
+`frames.json`、`metadata.json`。混合视频可按 `--range` 分段选择预设。
+
+这些是起始配置，不代表已验证各类型的最优值。口播预设只调整变化面积阈值，
+不会识别人脸或忽略人物动作，可能遗漏穿插的小图解；重要图解优先使用
+`lecture_slides` 或手动降低阈值。录屏预设提高阅读成本，不改变原图分辨率。
+Agent 可先查看代表性画面再选择类型；程序不自动分类，影视、舞蹈尚无专门预设。
+
+### `--sharpness-threshold` — analyze, frames
+
+默认关闭。`0` 仅记录候选帧的 `sharpness`，正数筛掉分数低于阈值的帧。
+分数是原分辨率正文区域灰度图的拉普拉斯方差，排除检测到的固定叠加条带；
+不受 `--read-long-edge` 影响。分数和参数写入 `frames.json`，被筛掉的原图
+保留在 `frames/rejected/` 并记录原因。阈值必须是非负有限数值。
+
+这不是通用的清晰度判定：分辨率、纹理和噪声都会影响分数，简洁图解也可能
+低分。先用 `--sharpness-threshold 0` 查看分数，再决定阈值；不自动寻找替代帧。
+
 ### `--anchor-threshold` / `--rate-threshold` / `--cut-area-threshold` — analyze, frames
 The baselines of the three signals the detector watches. Lower value = more
 events = more frames.
@@ -1001,6 +1034,7 @@ Two things do not resume, and both are deliberate:
     ├── index.json        # same list, machine-readable
     └── <name>/           # "full", or e.g. "00120_0-00300_0"
         ├── context.md    # ★ READ THIS — screens, images, dialogue
+        ├── report.html   # 用户 HTML 查看页，Agent 仅提供链接
         ├── read/         # ★ the images context.md points at: reduced copies
         │                 #   (long edge --read-long-edge), same filenames
         ├── frames/       # the same frames at full resolution — open these
@@ -1018,6 +1052,7 @@ Two things do not resume, and both are deliberate:
 """
 
 _VALUES = {
+    "@VIDEO_PRESETS@": guide_table(),
     "@MODELS@": " | ".join(f"`{m}`" for m in MODEL_SIZES),
     "@MODEL_DEFAULT@": f"`{DEFAULT_MODEL}`",
     "@BACKENDS@": " | ".join(f"`{b}`" for b in ("auto", *BACKENDS)),

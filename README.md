@@ -27,6 +27,14 @@ uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.g
 
 ---
 
+## 自动生成解析报告
+
+`analyze` 或 `frames` 完成后，各 `runs/<run>/` 同时生成供 Agent 使用的 `context.md`、JSON、截图，以及供用户浏览的 `report.html`。按需补帧后自动刷新 HTML。Agent 阅读材料后仍通过 review 保存分析。
+
+报告内嵌截图，默认引用原视频，支持图文时间线、筛选、放大、转录搜索和明暗模式。只重建报告可运行 `analysis-video report <视频> --run full`。
+
+默认刷新 run 内的报告；`--out` 指定解析目录，`--output` 另存为 HTML（覆盖需 `--force`），`--embed-video` 将原视频一并内嵌。报告生成失败会保留解析材料，按返回的 `next.command` 重试即可。
+
 ## 输出是什么样的
 
 ```markdown
@@ -260,6 +268,30 @@ analysis-video install-skill --agents-file AGENTS.md
 
 使用说明的权威来源是 `analysis-video agent-guide`：根据实际代码常量生成，阈值改变时说明随之更新。
 
+`analyze` 和 `frames` 支持 `--video-type` 参数预设：
+
+| 类型 | 适用内容 | 参数变化 |
+|---|---|---|
+| `lecture_slides` | 图解、幻灯片、板书 | 沿用默认值 |
+| `screen_recording` | 录屏、代码演示 | 阅读副本长边 1280，便于看小字 |
+| `talking_head` | 口播为主 | 变化面积阈值 0.01，尝试减少截图 |
+
+```sh
+analysis-video analyze lecture.mp4 --video-type lecture_slides
+analysis-video frames demo.mp4 --video-type screen_recording --read-long-edge 1024
+```
+
+显式参数优先于预设，与选项顺序无关；不指定类型则保持原有默认行为。预设不自动开启清晰度过滤，名称和实际参数记录在各 run 的 `frames.json`、`metadata.json`。这些是起始配置，尚未完成分类型效果验证；口播预设可能漏掉小图解，重要图解优先使用 `lecture_slides`。Agent 可以先看代表性画面再选预设，程序不自动分类；暂不提供影视、舞蹈专用参数。
+
+可选清晰度检查适用于 `analyze` 和 `frames`，默认关闭：
+
+```sh
+analysis-video frames lecture.mp4 --sharpness-threshold 0
+analysis-video frames lecture.mp4 --sharpness-threshold 100
+```
+
+`0` 仅在 `frames.json` 中记录每张候选的 `sharpness`；正数会筛掉低于阈值的帧，原图保留在 `frames/rejected/` 并记录原因。分数是原分辨率正文区域的灰度拉普拉斯方差，排除检测到的固定叠加条带，不受阅读副本尺寸影响。`100` 仅为用法示例，并非通用推荐值；分数受分辨率、纹理和噪声影响，简洁图解也可能低分。此选项不搜索替代帧，建议先仅记录分数再决定是否筛选。
+
 ## 工作原理
 
 ![处理流程：split、transcribe、frames、context.md、review](docs/media/pipeline-zh.svg)
@@ -267,6 +299,7 @@ analysis-video install-skill --agents-file AGENTS.md
 - **split**：保存视频资源并提取容器中的字幕轨，使用 PyAV，无需外部 FFmpeg 命令。**不生成中间音频文件**，Whisper 直接解码原视频音频，避免先导出 WAV 占用额外空间。
 - **transcribe**：优先读取可用字幕，否则使用 `[stt]` 中的 Whisper 后端。参见[转录从哪里来](#转录从哪里来)。
 - **frames**：用图像处理检测画面变化。一次解码同时写出 `frames/` 原图和 `read/` 阅读副本。
+- **report.html**：用户浏览入口，解析后自动生成，内嵌截图。
 - **context.md**：Agent 阅读材料的入口；完整审计记录保存在 `metadata.json`。
 - **review**：Agent 阅读材料后编写并提交分析，工具保存报告并追踪其是否仍对应当前材料。
 
@@ -300,6 +333,7 @@ analysis-video install-skill --agents-file AGENTS.md
 ## 保存分析与释放磁盘空间
 
 ```bash
+analysis-video report lecture.mp4            # 从已有材料重建 HTML
 analysis-video review lecture.mp4 --write -   # 从 stdin 读取 Agent 的分析正文
 analysis-video review lecture.mp4             # 不加 --write 时只查看状态
 analysis-video clean  lecture.mp4             # 不加 --level 时只报告，不删除
@@ -308,7 +342,7 @@ analysis-video clean  lecture.mp4 --level images
 
 **`review`** 将报告保存在 `<video>.analysis/reviews/<run>.md`，刻意放在分析单元目录外，因为重新抽帧会清空单元目录。工具只管理头部，记录所读 `context.md` 及其 SHA-256，用于判断 `current` 或 `stale`。正文由 Agent 编写，工具不会自动改写。`--export-dir DIR` 可另存副本，原报告保留。
 
-**`clean`** 清理可重建内容。不加 `--level` 时只报告。清理级别累加：`cache` 删除拆分后的视频资源，后续抽帧回退到原视频；`images` 还删除全分辨率 `frames/`。任何级别均不删除 `reviews/`、`transcript.json`、文档引用的 `read/` 副本、通过 `frame --at` 请求的图片以及 JSON 记录。
+**`clean`** 清理可重建内容。不加 `--level` 时只报告。清理级别累加：`cache` 删除拆分后的视频资源，后续抽帧回退到原视频；`images` 还删除全分辨率 `frames/`。原图清理后重建 HTML 使用阅读副本；没有副本的淘汰图仅显示记录和原因。任何级别均不删除 `report.html`、`reviews/`、`transcript.json`、文档引用的 `read/` 副本、通过 `frame --at` 请求的图片以及 JSON 记录。
 
 ## 转录从哪里来
 

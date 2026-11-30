@@ -69,7 +69,7 @@ def _analyzed(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_an_analysis_directory_resolves_to_the_same_pair_as_its_video(tmp_path):
-    """完成后的 status/review/frame/clean 接受产物目录，不能再次追加 .analysis。"""
+    """完成后的 status/report/frame/clean 接受产物目录，不能再次追加 .analysis。"""
     video, out_dir = _analyzed(tmp_path)
 
     assert manifest.resolve_target(out_dir) == (video, out_dir)

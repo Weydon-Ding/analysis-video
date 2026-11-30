@@ -2,7 +2,7 @@
 
 分析目录曾为原视频的 1.9~2.8 倍；移除 audio.wav 后，样例每分钟仍约占 3.93MB。直接删除整个目录会丢失 Agent 花费上下文撰写的报告，因此必须提供明确的清理边界。
 
-任何级别都保留：reviews/；需要重新推理才能生成的 transcript.json；context.md 引用的 runs/*/read/；用户明确请求的 runs/*/requested/；metadata.json、context.md、frames.json 等小型记录；仅约 40KB 但需全片解码才能重建的 detect_signals.npz 和 detect_adaptive.json。"""
+任何级别都保留：已有用户文档（包括 reviews/）；report.html；需要重新推理才能生成的 transcript.json；context.md 引用的 runs/*/read/；用户明确请求的 runs/*/requested/；metadata.json、context.md、frames.json 等小型记录；仅约 40KB 但需全片解码才能重建的 detect_signals.npz 和 detect_adaptive.json。"""
 import shutil
 from pathlib import Path
 

@@ -61,6 +61,7 @@
       <tr><td>只分析 2~5 分钟及 15~20 分钟</td><td><code>--range 120-300 --range 900-1200</code></td><td>两个独立分析单位，不合并</td></tr>
     </tbody>
   </table></div>
+  <p>解析和补帧后自动生成或刷新 <code>report.html</code> 供用户浏览；Agent 读取 <code>context.md</code>，网页不参与 review 的正文保存或过期判断。</p>
   <h3>报告会保留</h3>
   <p>分析报告写入分析目录的 <code>reviews/&lt;单位&gt;.md</code>，并记录所读 <code>context.md</code> 的 SHA-256。后续可复用报告；上下文改变时标为 <strong>stale</strong>，要求重新审阅。所有单位都有有效报告后，<code>next.do</code> 才变成 <code>done</code>。</p>
   <h3>实际示例</h3>
