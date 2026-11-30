@@ -1,7 +1,7 @@
 """测试 install-skill 幂等、安全标记处理与原子写入。所有安装仅指向 tmp_path，不写真实用户目录；残缺标记不得导致用户文档被覆盖。"""
 import json
 import re
-import shlex
+from pathlib import Path
 
 import pytest
 import yaml
@@ -61,7 +61,7 @@ def test_skill_has_frontmatter_with_the_name_the_loader_keys_on(tmp_path):
     # description 是加载器判断何时使用 Skill 的依据。
     assert front["description"].strip(), "空 description 无法触发 Skill"
     assert set(front) == {"name", "description"}, \
-        "不增加加载器未知键，生成说明应放 YAML 注释"
+        "不增加加载器未知键"
 
 
 def test_skill_points_at_agent_guide_instead_of_copying_it(tmp_path):
@@ -101,9 +101,9 @@ def test_the_budget_advice_delegates_values_but_keeps_the_trap_warning(tmp_path)
                 encoding="utf-8").read()
 
     assert "--cut-area-threshold" in text, "应说明调整哪个参数"
-    assert "--rate-threshold" in text and "more" in text
+    assert "--rate-threshold" in text and "更多图片" in text
     # 明确从何处获取参数值，避免智能体猜测。
-    budget = text.split("## Budget", 1)[1]
+    budget = text.split("## 图片预算", 1)[1]
     assert "agent-guide" in budget
 
 
@@ -127,31 +127,78 @@ def test_default_root_is_the_home_skill_dir(tmp_path, monkeypatch):
     assert not (tmp_path / ".claude").exists(), "只计算路径，不创建目录"
 
 
-def test_the_file_says_it_is_generated_and_how_to_get_it_back(tmp_path):
-    """生成文件须在 frontmatter 注释说明生成方式，避免用户手改后被覆盖却不知原因，同时不改变加载器字段。"""
-    text = open(skill.install_claude_skill(VERSION, tmp_path)["path"],
-                encoding="utf-8").read()
-    head = text.split("---", 2)[1]
-    notice = "\n".join(ln for ln in head.splitlines() if ln.startswith("#"))
+def test_installs_license_and_does_not_rewrite_identical_files(tmp_path):
+    result = skill.install_claude_skill(VERSION, tmp_path)
+    path = Path(result["path"])
+    license_path = Path(result["license_path"])
+    expected = Path(__file__).resolve().parents[1] / "LICENSE"
+    assert license_path.parent == path.parent
+    assert license_path.read_text(encoding="utf-8") == expected.read_text(encoding="utf-8")
+    maintenance_path = Path(result["maintenance_path"])
+    assert maintenance_path.read_text(encoding="utf-8") == skill.render_maintenance()
+    files = (path, license_path, maintenance_path)
+    timestamps = tuple(p.stat().st_mtime_ns for p in files)
+    assert skill.install_claude_skill(VERSION, tmp_path)["action"] == "unchanged"
+    assert timestamps == tuple(p.stat().st_mtime_ns for p in files)
 
-    assert "skill.py" in notice, "应说明唯一来源的位置"
-    assert "install-skill" in notice, "应说明重新生成方式"
+
+def test_installed_skill_reference_links_resolve(tmp_path):
+    result = skill.install_claude_skill(VERSION, tmp_path)
+    path = Path(result["path"])
+    links = re.findall(r"\]\((references/[^)]+)\)", path.read_text(encoding="utf-8"))
+    targets = [(path.parent / link).resolve() for link in links]
+    assert Path(result["maintenance_path"]) in targets
+    for target in targets:
+        assert target.is_relative_to(path.parent)
+        assert target.is_file()
+        assert not re.search(r"@[A-Z_]+@", target.read_text(encoding="utf-8"))
 
 
-def test_uvx_invocation_uses_git_source(tmp_path):
-    """The fallback must resolve our Git package, not the registry package."""
-    from analysis_video.installation import CORE_SOURCE
-    from packaging.requirements import Requirement
+@pytest.mark.parametrize("result_key", ["license_path", "maintenance_path"])
+@pytest.mark.parametrize("old_content", [None, "outdated content"])
+def test_repairs_support_file_without_rewriting_skill(tmp_path, result_key, old_content):
+    result = skill.install_claude_skill(VERSION, tmp_path)
+    path = Path(result["path"])
+    support_path = Path(result[result_key])
+    original = support_path.read_text(encoding="utf-8")
+    timestamp = path.stat().st_mtime_ns
+    if old_content is None:
+        support_path.unlink()
+    else:
+        support_path.write_text(old_content, encoding="utf-8")
+    assert skill.install_claude_skill(VERSION, tmp_path)["action"] == "updated"
+    assert path.stat().st_mtime_ns == timestamp
+    assert support_path.read_text(encoding="utf-8") == original
+    assert skill.install_claude_skill(VERSION, tmp_path)["action"] == "unchanged"
 
-    text = open(skill.install_claude_skill(VERSION, tmp_path)["path"],
-                encoding="utf-8").read()
-    command = next(line for line in text.splitlines() if line.startswith("uvx "))
-    args = shlex.split(command)
-    source = Requirement(args[args.index("--from") + 1])
-    assert source.name == "analysis-video"
-    assert source.url == CORE_SOURCE
-    assert "github.com/Weydon-Ding/analysis-video.git@main" in source.url
-    assert args[args.index("--from") + 2] == "analysis-video"
+
+def test_missing_source_license_does_not_create_installation(tmp_path, monkeypatch):
+    def missing():
+        raise FileNotFoundError("missing license")
+    monkeypatch.setattr(skill, "_license_text", missing)
+    with pytest.raises(FileNotFoundError):
+        skill.install_claude_skill(VERSION, tmp_path)
+    assert not (tmp_path / skill.SKILL_NAME).exists()
+
+
+@pytest.mark.parametrize("failed_file", ["SKILL.md", "LICENSE", "maintenance.md"])
+def test_failed_write_can_be_completed_by_rerunning(tmp_path, monkeypatch, failed_file):
+    write = skill.write_text_atomic
+
+    def fail_target(path, text):
+        if path.name == failed_file:
+            raise OSError("写入失败")
+        write(path, text)
+
+    monkeypatch.setattr(skill, "write_text_atomic", fail_target)
+    with pytest.raises(OSError):
+        skill.install_claude_skill(VERSION, tmp_path)
+    monkeypatch.setattr(skill, "write_text_atomic", write)
+    result = skill.install_claude_skill(VERSION, tmp_path)
+    assert Path(result["path"]).read_text(encoding="utf-8") == skill.render_skill(VERSION)
+    assert Path(result["license_path"]).read_text(encoding="utf-8") == skill._license_text()
+    assert Path(result["maintenance_path"]).read_text(encoding="utf-8") == skill.render_maintenance()
+    assert skill.install_claude_skill(VERSION, tmp_path)["action"] == "unchanged"
 
 
 # 规则文件，如 AGENTS.md。
@@ -313,6 +360,12 @@ def test_cli_connects_both_modes_and_reports_json(tmp_path, capsys, argv_tail, e
     assert payload["target"] == expect_key
     assert payload["action"] == "created"
     assert payload["path"].startswith(str(tmp_path.resolve()))
+    if expect_key == "claude-skill":
+        assert Path(payload["license_path"]).is_file()
+        assert Path(payload["maintenance_path"]).is_file()
+    else:
+        assert "license_path" not in payload
+        assert "maintenance_path" not in payload
 
 
 def test_cli_reports_broken_markers_as_an_input_error(tmp_path, capsys):

@@ -73,7 +73,7 @@ current Qt requires macOS 13 or newer.
 ## Links
 
 - **Source & issues**: https://github.com/Weydon-Ding/analysis-video
-- **简体中文文档**: https://github.com/Weydon-Ding/analysis-video/blob/main/README.zh.md
+- **简体中文文档**: https://github.com/Weydon-Ding/analysis-video/blob/main/README.md
 - **Core CLI**: https://github.com/Weydon-Ding/analysis-video/tree/main/packages/core
 
 ## License

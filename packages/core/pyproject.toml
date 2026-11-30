@@ -85,3 +85,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/analysis_video"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"LICENSE" = "analysis_video/LICENSE"

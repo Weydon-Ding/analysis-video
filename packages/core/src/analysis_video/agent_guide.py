@@ -653,7 +653,7 @@ analysis-video agent-guide
 Takes no arguments. Prints markdown to stdout: the one command that does not
 print a JSON result.
 
-### install-skill — make agents find this tool, once, for every project
+### install-skill — generate the agent entry point
 
 ```
 analysis-video install-skill [--dir DIR] [--agents-file PATH]
@@ -666,7 +666,9 @@ that is the point, so the two can never disagree.
 - default target is the Claude Code personal skill directory
   (`~/.claude/skills/analysis-video/SKILL.md`, or under `CLAUDE_CONFIG_DIR` when
   that is set), which every project of that user then sees.
-- `--dir` — put the skill directory somewhere else instead.
+- `--dir` — the parent directory for the `analysis-video/` Skill folder,
+  containing `SKILL.md`, `LICENSE` and `references/maintenance.md`.
+  For a project-local Claude Code skill, use `--dir ./.claude/skills`.
 - `--agents-file PATH` — for harnesses without a skill mechanism, write into a
   rules file (`AGENTS.md`, `CLAUDE.md`, `.clinerules`, ...) instead. Here the
   **whole** guide goes in, wrapped in `<!-- ... BEGIN -->` / `<!-- ... END -->`
@@ -677,6 +679,19 @@ This is the only command that writes outside the analysis directory, and it does
 so only when called directly. The result reports `path` and an `action` of
 `created`, `updated`, `appended`, or `unchanged` — `appended` is what you get the
 first time `--agents-file` targets an existing file that has no markers yet.
+Skill-directory installs also report `license_path` and `maintenance_path`.
+Missing or outdated supporting files are repaired even when SKILL.md has not
+changed; this reports `updated`. Each file is written atomically, but the files
+are not a single transaction;
+if a write fails, re-run the command to complete the installation.
+
+The generated Skill follows the project's environment and launcher conventions.
+Maintenance guidance is in `references/maintenance.md`, read only for setup,
+updates or environment repair. Project instructions take priority. Without them,
+it follows the existing installation method and source, updating only when asked
+and regenerating the Skill at its original location. Apply the same launcher to
+the command examples and `next.command`. Automatic discovery depends on the
+agent's configured search paths, not merely on generating a file.
 
 If the target file's markers are not a single clean `BEGIN … END` pair — one of
 them missing, two blocks, or `END` before `BEGIN` — the command **writes nothing**

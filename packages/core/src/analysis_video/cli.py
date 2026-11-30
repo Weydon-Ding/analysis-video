@@ -758,7 +758,7 @@ def cmd_install_skill(args) -> int:
     else:
         result = skill.install_claude_skill(__version__, args.dir)
     emit({"ok": True, "stage": "install-skill", **result,
-          "next": "启动新会话后，Agent 将识别此工具"})
+          "next": "请读取生成文件；自动发现取决于 Agent 的加载目录与会话设置"})
     return EXIT_OK
 
 

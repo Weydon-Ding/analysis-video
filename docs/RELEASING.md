@@ -1,6 +1,6 @@
 # 发布流程
 
-当前安装方式使用 Git 仓库，日常修改不要求发布新的 PyPI 包，安装命令见 [中文 README](../README.zh.md)。本文保留维护发行包时需要的检查和发布步骤；仅阅读或修改本文不会执行发布。
+当前安装方式使用 Git 仓库，日常修改不要求发布新的 PyPI 包，安装命令见 [中文 README](../README.md)。本文保留维护发行包时需要的检查和发布步骤；仅阅读或修改本文不会执行发布。
 
 已上传到 PyPI 的同版本文件不能原地覆盖，上传应放在全部检查之后。以下命令使用 Bash 语法，在 Windows 上使用 Bash 环境执行，不要直接粘贴到 PowerShell。
 
@@ -192,7 +192,7 @@ cd /tmp && uvx analysis-video-gui@latest --help    # 发布了 GUI 时执行
 - 为核心登记 pending publisher，见[首次公开发布前登记](#首次公开发布前登记)。否则 publish 任务会因认证失败而停止。
 - 首次发布时，GUI 的 pending publisher 不能与核心以相同的所有者、仓库、工作流、环境组合同时登记；在核心发布后再登记 GUI。
 - 将两个包版本标题中的“未发布”替换为实际日期。changelog_section.py 对未发布标记只警告，不阻断；缺少章节与缺少日期不是同一种错误。
-- 重新生成根 SKILL.md，确认 CI 的 changelog、skill-sync 检查通过。
+- 确认 CI 的测试和 changelog 检查通过。
 
 0. **先运行 dry_run。** 使用相同 verify 任务但不上传；publish 只在标签推送时运行。
 
@@ -241,17 +241,9 @@ cd /tmp && uvx analysis-video-gui@latest --help    # 发布了 GUI 时执行
 
 1. 更新目标包 pyproject.toml 的 version。
 2. 在 CHANGELOG 对应包章节顶部新增 `## [<版本>] — <日期>`，或将已积累条目的 [Unreleased] 标题改为实际版本。release.yml 通过 changelog_section.py 提取该节，找不到会在上传前停止。
-3. 核心升级后重新生成根 SKILL.md。该文件包含生成时版本，CI 会对照模板生成结果。
-
-   ```bash
-   uv run --package analysis-video analysis-video install-skill --dir "$(mktemp -d)"
-   # 将输出 JSON 的 path 指向的文件复制为仓库根 SKILL.md。
-   ```
-
-   同步供其他仓库使用的生成副本；中文译本需单独维护。
-4. 执行 uv lock 更新工作区锁文件。
-5. 执行上述检查与所选择的发布路径。
-6. 使用 core-v<版本> 或 gui-v<版本> 标签。
+3. 执行 uv lock 更新工作区锁文件。
+4. 执行上述检查与所选择的发布路径。
+5. 使用 core-v<版本> 或 gui-v<版本> 标签。
 
 ## 自动化
 

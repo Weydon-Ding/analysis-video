@@ -1,110 +1,82 @@
-# analysis-video — turn video into AI-readable context
+# analysis-video — 将视频转成 AI 可读的上下文
 
-**Convert lecture, screencast, and slide-based video into a single Markdown file an LLM can actually read: keyframes + timestamps + transcript, aligned screen by screen.**
+**将课程、录屏和幻灯片视频转换为 LLM 可以阅读的 Markdown 文件：关键帧、时间戳和转录文字，按画面逐段对齐。**
 
 [![CI](https://github.com/Weydon-Ding/analysis-video/actions/workflows/ci.yml/badge.svg)](https://github.com/Weydon-Ding/analysis-video/actions/workflows/ci.yml)
-[![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)](#platform-support)
+[![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)](#平台支持)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**[Website](https://blog.hwanyong.com/analysis-video/?utm_source=github&utm_medium=readme)** ·
-[简体中文 README](README.zh.md)
+**[上游网站](https://blog.hwanyong.com/analysis-video/?utm_source=github&utm_medium=readme)**
 
-![One section of context.md beside the two frames it points to](docs/media/context-example.png)
+![context.md 中的一个段落及其引用的两张画面](docs/media/context-example.png)
 
-*One screen of the demo clip below. The Markdown on the left is verbatim output; the two
-images are what its `![]()` lines point to. The board was written line by line, so the tool
-keeps both the empty board and the finished one — a cut detector alone would have kept only
-the empty one.*
+*上图来自下方的演示视频。左侧 Markdown 是实际输出，右侧是其中 `![]()` 引用的图片。板书逐行写出，工具同时保留初始画面与最终完成画面；只检测切镜头可能只留下前者。*
 
-Ask Claude to analyze a YouTube video and all it gets is the subtitles — the speech, and
-nothing that was written, drawn, coded, or shown on screen. Subtitles make a good
-transcript and a poor record of a video. This tool uses them as the transcript and adds
-back the missing half.
+如果 Agent 分析视频时只能取得字幕，它就只能知道说了什么，而看不到画面中写下、画出、编码或展示的内容。字幕可以记录讲解，却不足以完整记录视频。本工具复用字幕作为转录，同时补上画面信息。
 
-`analysis-video` samples frames by **how much the screen changed** rather than at a fixed
-interval, and writes **an image of every distinct screen, the time range it was on screen,
-and the speech that happened during it** as one Markdown file — one you can grep, index,
-version, and hand to any model.
+`analysis-video` 根据**画面变化程度**采样，而不是固定间隔截帧。它将**不同画面的图片、显示时间段以及期间的讲解**写进同一份 Markdown，方便搜索、建立索引、版本管理，或交给模型阅读。
 
-It is built for **AI agents as the primary consumer**, not humans: one JSON object on
-stdout per call, decisions expressible through exit codes alone, absolute paths
-everywhere, and resumable stages.
+工具主要面向 **AI Agent**：每次调用在 stdout 输出一个 JSON 对象，以退出码表达状态，使用绝对路径，并支持分阶段恢复执行。
 
 ```bash
 uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4
 # → lecture.mp4.analysis/runs/full/context.md
 ```
 
-No API key. No cloud upload. **Your video never leaves your machine.**
+本地解析不需要 API Key，也不上传视频。后续 Agent 阅读文字和图片时，是否发送给云端模型取决于你使用的 Agent 和模型配置。
 
 ---
 
-## What the output looks like
+## 输出是什么样的
 
 ```markdown
 ## 63.13-87.73s
 ![](read/scene_020_t0063.13.jpg)
 ![](read/scene_021_t0087.70.jpg)
-As n increases without bound, b_n also grows without bound...
+当 n 不断增大时，b_n 也会无限增大……
 ```
 
-One entry = one screen — or the screens a single sentence spanned, since a screen with no
-dialogue of its own is folded into the section of the sentence that was being said over it.
-So an entry can carry more than two images. When a screen has two, they are its first and
-last appearance — for handwriting or progressive slides, the second one is the completed
-state. The transcript is distributed across screens exactly once, with nothing dropped.
+一个条目对应一个画面，也可能对应同一句话跨越的多个画面：没有独立分配到讲解的画面，会合并进当时那句话所属的段落。因此，一个条目可能包含超过两张图。
 
-The images it links are **downscaled reading copies** under `read/`; the originals stay at
-full resolution in `frames/` under the same filenames, and `--read-long-edge` sets the
-copy's size. That is a context-window decision, not a disk one: measured, a copy costs
-**4.17× fewer tokens** than the full-resolution frame, which is the difference between a
-one-hour lecture that fits in a 1M-token window and one that does not. The opening
-paragraph of `context.md` states the copy size, the image count, and roughly what opening
-all of them costs — so a model can decide how many to open *before* opening any.
+同一画面有两张图时，通常分别代表首次出现和即将结束时的状态。对于手写板书或逐步展开的幻灯片，后者就是完成状态。转录按画面分配，每句话只分配一次，避免重复和遗漏。
 
-The sample above uses illustrative English wording instead of the original Korean
-transcript. The tool preserves the source language: dialogue comes from usable
-subtitles, or otherwise from multilingual Whisper; it does not translate automatically.
+文档链接到 `read/` 下**缩小的阅读副本**，全分辨率原图以相同文件名保存在 `frames/` 中。`--read-long-edge` 设置副本尺寸，主要影响模型上下文成本。上游样本中，阅读副本所需图像 token 约为原图的 **1/4.17**，足以影响一小时课程能否放入 100 万 token 的上下文窗口。
 
-### Try it on the clip in this repository
+`context.md` 开头列出副本尺寸、图片数量和打开全部图片的估算成本，让模型在读图前决定读取多少。这里的 token 数按规则估算，并非所有模型通用的计费结果。
 
-![The GUI timeline window plotting the three detection signals against their baselines](docs/media/gui-timeline.png)
+上面用中文示意课程转录内容，并非逐字原文。工具实际保留字幕或语音的原语言，不会自动翻译；有可用字幕时从字幕读取讲解，否则使用支持多种语言的 Whisper。
 
-*The optional GUI (`analysis-video-gui`) plots the three signals against their baselines.
-The four spikes are slide cuts; the slow blue climb from 10s to 29s is the board filling in
-— the drift a cut detector cannot see.*
+### 试用仓库自带的演示视频
+
+![GUI 时间线：三种检测信号及其基线](docs/media/gui-timeline.png)
+
+*可选 GUI（`analysis-video-gui`）绘制三种信号及其基线。四次尖峰对应幻灯片切换；10–29 秒间蓝线缓慢上升，表示板书逐步填满，这种累计变化可能被单纯的切镜头检测漏掉。*
 
 ```bash
-uv run python examples/make_demo_video.py      # a synthetic, copyright-free lecture clip
+uv run python examples/make_demo_video.py      # 生成完全由脚本绘制的合成课程视频
 uv run analysis-video analyze docs/media/demo-pipeline.mp4
-uv run python examples/make_context_figure.py  # rebuilds the figure at the top
-uv run python examples/make_gui_screenshot.py  # rebuilds the one above
+uv run python examples/make_context_figure.py  # 重新生成本页开头的示意图
+uv run python examples/make_gui_screenshot.py  # 重新生成上方 GUI 截图
 ```
 
-The clip is already committed: [`docs/media/demo-pipeline.mp4`](docs/media/demo-pipeline.mp4)
-(41s, 489KB, silent) with its subtitles beside it, so the second command works on a fresh
-clone. Nothing in it is anyone else's material — every pixel is drawn by
-`examples/make_demo_video.py`, which is also where the expected result is recorded:
-**5 screens, 6 images, 0 rejected**. Details in [`examples/README.md`](examples/README.md).
+演示视频已包含在仓库中：[docs/media/demo-pipeline.mp4](docs/media/demo-pipeline.mp4)，时长 41 秒、大小 489 KB、无音频，旁边附有字幕。克隆并准备依赖后即可运行第二条命令。
 
-## The loop your AI agent runs
+所有画面均由 `examples/make_demo_video.py` 绘制，没有使用第三方视频素材。脚本也记录预期结果：**5 个画面、6 张图片、0 张被拒绝**。详见 [examples/README.md](examples/README.md)。
 
-You never type these commands. You ask your agent a question about a video; it reaches for
-`analysis-video`, gets back something it can actually read, and answers from what was **on
-the screen** — not just what was said over it.
+## AI Agent 的工作循环
 
-![Three lanes — you, your AI agent, and analysis-video. You ask for a summary; the agent runs analyze; the tool splits, transcribes and detects screens, then returns context.md with a next object saying do=read, 6 images, 2,652 tokens. The agent reads, thinks and writes — the only step that needs a model — then stores the result with review, and next becomes done.](docs/media/loop-en.svg)
+通常不需要手动输入所有命令。你向 Agent 提出关于视频的问题，它调用工具、阅读产物，再结合**画面内容**和讲解作答。
 
-Every explanation on a slide is full of *this*, *here*, *that term*. A transcript keeps the
-words and drops what they pointed at. That is the half this tool puts back:
+![用户、Agent 与工具的交互：analyze 生成材料，Agent 阅读并写作，review 保存分析](docs/media/loop-zh.svg)
 
-| | Subtitles alone | With `analysis-video` |
+课件讲解常出现“这个”“这里”“这一项”。字幕保留了词语，却丢失了它们指向的对象：
+
+| 对比 | 只有字幕 | 使用 `analysis-video` |
 |---|---|---|
-What the agent receives | "…and as you can see **here**, this gives us the normalised value…" | `## 63.13-87.73s` · `[blank board]` `[board, finished]` · **the very same sentence**
-What it can tell you | what was said. **Not what "here" was.** | the equation "here" pointed at, and the 24 seconds it took to write
+| Agent 收到什么 | “……你可以看到，**这里**得到的是归一化的值……” | `## 63.13-87.73s`、初始板书、完整板书，以及同一句讲解 |
+| Agent 能回答什么 | 说了什么，但不知道“这里”是什么 | “这里”所指的公式，以及写出它所经历的约 24 秒 |
 
-**The agent never has to work out what comes next.** Every command ends with the same `next`
-object, and `next` carries the price tag *before* the images arrive:
+**Agent 不必自行推断下一步。** 每条视频命令都返回相同结构的 `next`，并在读图前提供成本：
 
 ```json
 {"do": "read",
@@ -116,104 +88,83 @@ object, and `next` carries the price tag *before* the images arrive:
           "rule": "if the long edge exceeds 1568px shrink it to 1568px, then (w*h)/750"}}
 ```
 
-A model with a tight context window can therefore open the screens that were up longest and
-skip the rest — `context.md` prints how long each screen was held — instead of finding out
-it overspent after the images are already in.
+上下文有限时，模型可根据时间段优先查看停留较久的画面，而不是读完全部图片才发现超出预算。停留时间只是筛选线索，不等同于知识重要性。
 
-### What you might ask
+### 可以向 Agent 提什么要求
 
-| You say | Your agent does | You get |
+| 你的要求 | Agent 的操作 | 结果 |
 |---|---|---|
-"Summarise `lecture.mp4` — include what was on the slides" | `analyze`, reads `context.md`, writes it up | a summary that quotes the board at 63s, not just the transcript
-"Pull every code snippet shown in `tutorial.mp4`" | opens only the screens that stayed up longest | the snippets, each with the timestamp it appeared
-"What was decided in `standup.mp4`?" | the same loop, one pass | the decisions, tied to whatever was on screen when each was made
-"Index this course folder so I can search it" | `analyze` per file | grep-able Markdown per video, image links intact
-"Just minutes 2–5 and 15–20" | `--range 120-300 --range 900-1200` | two independent units, never merged
+| “总结 `lecture.mp4`，包含幻灯片内容” | 执行 `analyze`，阅读 `context.md` 并写作 | 能引用第 63 秒板书内容的总结 |
+| “提取 `tutorial.mp4` 中展示的代码” | 阅读相关代码画面，必要时补帧 | 代码片段及其出现时间 |
+| “`standup.mp4` 里作出了哪些决定？” | 执行同一工作循环 | 决策及对应时间和画面 |
+| “整理课程文件夹，方便搜索” | 逐文件执行 `analyze` | 每段视频一份保留图片链接的 Markdown |
+| “只分析第 2–5 分钟和第 15–20 分钟” | `--range 120-300 --range 900-1200` | 两个独立分析单元，不合并 |
 
-### An analysis is not finished when `context.md` exists
+### 生成 context.md 不等于完成分析
 
-Your agent's write-up is kept at `reviews/<run>.md`, stamped with the sha256 of the exact
-`context.md` it read. Ask again next week and the agent re-uses it instead of re-opening
-every image. Re-detect at a different threshold and it marks itself **stale** — the loop asks
-for a fresh reading rather than letting an old analysis quietly pass as current.
+Agent 写出的分析保存在 `reviews/<run>.md`，头部记录所读 `context.md` 的 SHA-256。以后可复用报告；改变阈值重新检测后，报告会被标记为 **stale（过期）**，要求重新阅读材料。
 
-| review state | meaning |
+| review 状态 | 含义 |
 |---|---|
-`missing` | never written
-`unreadable` | header gone or corrupt
-`stale` | the `context.md` it read has changed since
-`current` | still matches
+| `missing` | 尚未写入报告 |
+| `unreadable` | 报告头部缺失或损坏 |
+| `stale` | 报告对应的 `context.md` 已改变 |
+| `current` | 报告仍与当前材料匹配 |
 
-A video is done when **every unit is `current`** — that is the moment `next.do` becomes
-`"done"`. [Teach your agent this loop in one line](#use-it-from-an-ai-agent).
+当**所有分析单元均为 `current`** 时，`next.do` 才变成 `"done"`。参见[从 AI Agent 使用](#从-ai-agent-使用)。
 
-**A real one is in this repository.**
-[`docs/media/demo-pipeline.mp4.full.review.md`](docs/media/demo-pipeline.mp4.full.review.md)
-is what an agent wrote after running the loop on the 41-second demo clip: the header is
-generated by the tool, the body is the agent's. Read it for one line in particular — the
-clip's narration names two detection signals, the slide on screen names three, and the
-review catches that an agent working from the transcript alone would have gotten the
-answer wrong. That is the case for frames, made on the tool's own output rather than
-asserted. Reproduce it with `analysis-video analyze docs/media/demo-pipeline.mp4`.
+仓库包含实际报告：[docs/media/demo-pipeline.mp4.full.review.md](docs/media/demo-pipeline.mp4.full.review.md)。这是 Agent 分析 41 秒演示视频后的结果，头部由工具生成，正文由 Agent 编写。讲解提到两种检测信号，幻灯片却列出三种，报告指出了差异，展示只读转录可能遗漏的信息。可用 `analysis-video analyze docs/media/demo-pipeline.mp4` 复现解析流程。
 
-## Why frames *and* transcript
+## 为什么同时需要画面和转录
 
-Slide-based teaching puts the *claim* on screen and the *reasoning* in speech. A subtitle
-track is an excellent record of that second half — a person wrote it, so the proper nouns
-and the numbers are right — which is exactly why this tool reads it when there is one. But
-it is still only the second half, and nothing in it records which sentence belonged to
-which slide. Frames alone lose the explanation. You need both, aligned.
+课件往往把结论放在画面上，把推导放在讲解里。人工字幕可以记录后者，但不一定记录每句话对应哪张幻灯片；只有图片又会丢失解释，因此需要将两者对齐。
 
-What each approach leaves you with:
+下表保留上游的比较思路。外部产品能力、默认参数和限制属于上游撰写时的描述，可能随产品更新而改变。
 
-| Approach | What you get |
+| 方式 | 得到的材料或限制 |
 |---|---|
-Subtitles alone — the usual agent fallback for YouTube | speech only; slides, code, diagrams, handwriting all gone |
-Claude Messages API | images, not video — animated formats are read as their **first frame only** |
-Claude Cowork "Record a skill" | screenshots + input events + narration; the recording is converted first and **not retained** |
-Gemini native video input | fixed-rate frames + audio — ~3,600 frames per hour at the 1 fps default, re-sent every request |
-`ffmpeg` frame dump every N seconds | thousands of near-duplicates, unlinked to speech |
-Manual timestamp picking | requires a human to watch the video first |
-**analysis-video** | **every distinct screen + its time range + its speech, as one Markdown file** |
+| 只获取字幕 | 只有讲解，缺少幻灯片、代码、图解和板书 |
+| Claude Messages API | 上游描述为接收图片而非视频，动画格式只读首帧 |
+| Claude Cowork 的“Record a skill” | 上游描述为将录制内容转成截图、输入事件和讲解，不保留原录像 |
+| Gemini 原生视频输入 | 上游以默认 1 fps 为例：一小时约 3,600 帧，各次请求需提供相应视频上下文 |
+| 用 `ffmpeg` 每隔 N 秒抽帧 | 可能产生大量近似图片，且未与讲解对齐 |
+| 人工选择时间点 | 需要先观看视频 |
+| **analysis-video** | **按画面变化组织图片、显示时间和讲解，写入 Markdown** |
 
-Frames are selected by **how much the screen changed**, not by a fixed interval and not
-by timestamps you supply. You do not need to know in advance which moments matter.
+工具不要求事先指定哪些时刻重要，但也不保证自动识别所有语义上重要的步骤。
 
-## Use cases
+## 适用场景
 
-- **Feed a lecture, webinar, or conference talk to Claude, GPT, or Gemini** as context
-- **RAG / vector-store ingestion** of video content as text + image references
-- **Summarize a tutorial or screencast** without watching it
-- **Search inside recorded courses** — the Markdown is grep-able
-- **Turn a recorded meeting or demo into written notes**
-- **Build a dataset** of screen-state → spoken-explanation pairs
+- 将课程、网络研讨会或会议演讲作为上下文交给 Claude、GPT、Gemini 等模型。
+- 为下游知识库或向量库提供文本与图片引用；解析本身不负责建立知识库。
+- 将教程和录屏整理成摘要或笔记。
+- 在录制课程中搜索内容，Markdown 可直接用文本搜索工具查询。
+- 将会议或演示录像整理成文字记录。
+- 构建“画面状态 → 对应讲解”的配对数据集。
 
-## Install
+## 安装
+
+以下命令从 GitHub 仓库的 `main` 分支安装或运行：
 
 ```bash
-uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4   # run without installing (like npx)
-uv tool install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                  # install as a global command
-pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                      # install into an existing environment
+uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4   # 临时环境运行，类似 npx
+uv tool install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                # 安装为全局命令
+pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"                    # 安装到现有环境
 ```
 
-These commands install from the pushed `main` branch. Update a persistent install with
-`uv tool upgrade analysis-video`. For one-off runs, add `--refresh` to `uvx`
-to check the branch again. Replace `main` with a commit SHA to pin a revision.
+更新已安装版本使用 `uv tool upgrade analysis-video`；临时运行时，可给 `uvx` 添加 `--refresh` 以重新检查分支。将 URL 中的 `main` 换成提交 SHA 可以固定版本。Git 安装只包含已推送的代码。
 
-**No ffmpeg installation required.** Decoding uses PyAV, which ships its own binaries.
+**无需单独安装 FFmpeg。** 解码使用 PyAV，其发行包自带所需二进制组件。
 
-### Do you need speech recognition?
+### 是否需要语音识别
 
-**The base install has no whisper backend, and most videos never need one.** When the video
-has a subtitle beside it or a text track inside the container, that is where the dialogue
-comes from — no model is loaded, no weights are downloaded, and nothing touches the
-network. Speech recognition is the `stt` extra:
+**基础安装不包含 Whisper 后端。** 视频旁有可用字幕或容器内有可用文本字幕轨时，工具直接读取字幕，不加载语音模型、不下载权重。语音识别通过可选依赖 `stt` 安装：
 
-| Your video | What to install |
+| 视频情况 | 所需安装 |
 |---|---|
-has a subtitle beside it (`lecture.ko.srt`) or a text track inside the container | **base install** — analysed end to end, offline |
-you name a subtitle yourself with `--transcript FILE` | **base install** |
-has no usable subtitle anywhere | **`analysis-video[stt]`** |
+| 旁边有字幕，如 `lecture.ko.srt`，或容器内有文本字幕轨 | 基础安装 |
+| 使用 `--transcript FILE` 指定字幕 | 基础安装 |
+| 没有任何可用字幕 | `analysis-video[stt]` |
 
 ```bash
 uvx --from "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video analyze lecture.mp4
@@ -221,328 +172,235 @@ uv tool install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analys
 pip install "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
 ```
 
-The split is there because the backend is nearly the whole install: measured on macOS
-Apple Silicon, the base install is **108MB downloaded / 308MB on disk**, and `[stt]` takes
-it to **326MB / 1,180MB** — 476MB of that is a `torch` this tool never imports, pulled in
-by an upstream dependency that declares it unconditionally. On Linux, where neither torch
-nor MLX is involved, the extra costs about 70MB rather than 218MB.
+语音后端占据大部分安装体积。上游 macOS Apple Silicon 样本：基础安装下载 **108 MB**、占盘 **308 MB**；加入 `[stt]` 后为 **326 MB / 1,180 MB**。其中 476 MB 来自上游依赖无条件声明的 `torch`，本工具自身不导入它。Linux 不涉及 torch 和 MLX，可选依赖增加约 70 MB，而非 218 MB。
 
-Guessing wrong is cheap. `analysis-video doctor` reports the missing capability and still
-**exits 0**, and the only run that fails is a transcription that actually reached whisper —
-exit **4**, with the install command in `error.hint`.
+`analysis-video doctor` 会报告缺少的能力。没有语音后端不一定算环境错误，仍可退出为 **0**；只有真正需要 Whisper 的转录任务才以 **4** 退出，并在 `error.hint` 给出安装命令。
 
-### Install from the repository
+### 从 Git 仓库安装
 
-Install directly from `main`. The repository holds two packages, so the subdirectory
-has to be named. The GUI commands also select the core package from the same repository:
+仓库包含两个包，直接从 Git 安装需指定子目录。GUI 命令同时指定核心包来源，确保两个包来自同一仓库：
 
 ```bash
 uvx --from 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' \
     analysis-video analyze lecture.mp4
 
-# with speech recognition — the extra goes on the name, not on the URL
+# 加入语音识别：可选依赖写在包名后，而不是 URL 后
 uvx --from 'analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' \
     analysis-video analyze lecture.mp4
 
-# permanent install, or into an existing environment
+# 全局安装，或安装到现有环境
 uv tool install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
 pip install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
 ```
 
-Optional debugging GUI (separate package, versioned independently):
+可选 GUI 是独立包，版本号也独立：
 
 ```bash
 uvx --with "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" --from "analysis-video-gui @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/gui" analysis-video-gui <video or .analysis path>
 ```
 
-## Use it from an AI agent
+上述多行命令使用 Bash 续行语法。在 PowerShell 中运行时，请合并为一行。
 
-This is the part most video tools miss. One line makes the tool discoverable to your
-agent from **any project folder**:
+### 从本地源码安装
+
+在本仓库根目录，将核心包以可编辑模式安装到你选定的 Python 环境：
+
+```bash
+python -m pip install -e ./packages/core
+
+# 如果需要语音识别，改用这一条
+python -m pip install -e './packages/core[stt]'
+
+analysis-video --version
+analysis-video install-skill
+```
+
+也可从 GitHub 仓库安装已推送的版本：
+
+```bash
+uv tool install 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core'
+```
+
+确认 `analysis-video` 命令来自所选环境。从 GitHub 安装只包含已推送的修改。
+
+## 从 AI Agent 使用
+
+安装已选定版本后，将工具入口注册给 Agent：
+
+```bash
+analysis-video install-skill
+```
+
+也可以直接从 GitHub 运行安装命令：
 
 ```bash
 uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video install-skill
 ```
 
-That installs a short Claude Code personal skill at `~/.claude/skills/analysis-video/`.
-No plugin, no marketplace, no MCP server to run. The same file is committed at
-[`SKILL.md`](SKILL.md) if you would rather read it before installing anything. For
-harnesses without a skill mechanism (Codex, Cline, Cursor, and anything reading
-`AGENTS.md`):
+默认在 `~/.claude/skills/analysis-video/` 生成 `SKILL.md`、`LICENSE` 和 `references/maintenance.md`，无需额外启动 MCP 服务。
+
+已有 uv 项目可将 core 加入项目依赖，在项目根目录安装 Skill：
+
+```sh
+uv add "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
+uv run --locked analysis-video install-skill --dir ./.claude/skills
+```
+
+已有锁文件的项目使用 `uv sync --locked` 恢复环境。更新时执行 `uv lock --upgrade-package analysis-video`、`uv sync --locked`，再运行上述 Skill 生成命令。全局工具或 uvx 用户按前文对应方式更新后，也应在原安装位置重新生成 Skill。
+
+Skill 主文件保留分析流程，安装、更新或修复环境时才读取 `references/maintenance.md`。优先遵循项目 AGENTS.md；没有项目约定时沿用现有安装方式和来源，只在用户要求时更新。程序环境与 Skill 目录独立，更新后用原环境向原目录重新生成 Skill。工具入口和 `next.command` 使用同一调用前缀。自动发现取决于 Agent 的加载目录，`--dir` 指定 Skills 父目录。重复安装会补齐维护参考和 LICENSE，内容相同时不重写文件。修改 Skill 应更新源仓库 `packages/core/src/analysis_video/skill.py` 的模板后重新生成。
+
+对于读取 `AGENTS.md` 的 Agent 环境，也可将完整指南写入规则文件：
 
 ```bash
 analysis-video install-skill --agents-file AGENTS.md
 ```
 
-That inserts the full guide between markers and **replaces** that block on re-run, so
-upgrading never leaves two conflicting copies in your rules file. If the markers in that
-file are not a matched pair, nothing is written and the command exits 2 saying so — it
-will not eat the text around them.
+命令在成对标记之间插入指南，再次运行会**替换该区块**，不会重复追加。标记不成对时以退出码 2 结束且不写入文件，避免覆盖周围内容。
 
-The single source of truth for usage is `analysis-video agent-guide`, generated from the
-actual code constants — change a threshold and the documentation changes with it.
+使用说明的权威来源是 `analysis-video agent-guide`：根据实际代码常量生成，阈值改变时说明随之更新。
 
-## How it works
+## 工作原理
 
-![Five stages in order: split writes a video resource and demuxes subtitle tracks; transcribe prefers subtitles and falls back to Whisper; frames detects scene change with image operations; context.md holds screens with time and dialogue; review holds what your agent read and wrote. The first four are image processing and file I/O with no model; only review involves your agent.](docs/media/pipeline-en.svg)
+![处理流程：split、transcribe、frames、context.md、review](docs/media/pipeline-zh.svg)
 
-- **split** — writes a video resource and demuxes any subtitle tracks the container
-  carries (PyAV, no external ffmpeg). **No audio file is extracted**: Whisper decodes the
-  original video directly, which is bit-identical to decoding a WAV pulled out first and
-  saves a third of the analysis directory
-- **transcribe** — takes the dialogue from a subtitle file when the video has a usable
-  one, and falls back to Whisper (the `[stt]` extra) otherwise. See
-  [Where the transcript comes from](#where-the-transcript-comes-from)
-- **frames** — detects screen changes and extracts the frames that matter — image
-  processing, not a model. Each frame is written twice in one decode: full resolution to
-  `frames/`, a reading copy to `read/`
-- **context.md** — the AI entry point; `metadata.json` is the full audit record
-- **review** — the one step whose content the tool does not write for you. Your agent
-  reads `context.md`, writes the analysis, and pipes it back; the tool stores it and tracks
-  whether it still matches what was read
+- **split**：保存视频资源并提取容器中的字幕轨，使用 PyAV，无需外部 FFmpeg 命令。**不生成中间音频文件**，Whisper 直接解码原视频音频，避免先导出 WAV 占用额外空间。
+- **transcribe**：优先读取可用字幕，否则使用 `[stt]` 中的 Whisper 后端。参见[转录从哪里来](#转录从哪里来)。
+- **frames**：用图像处理检测画面变化。一次解码同时写出 `frames/` 原图和 `read/` 阅读副本。
+- **context.md**：Agent 阅读材料的入口；完整审计记录保存在 `metadata.json`。
+- **review**：Agent 阅读材料后编写并提交分析，工具保存报告并追踪其是否仍对应当前材料。
 
-**This tool does not interpret anything.** There is no LLM call anywhere in the pipeline —
-a subtitle file is read as written, Whisper is a speech-recognition model, and frame
-detection is pixel math. What the tool produces is **readable material**; deciding what the
-content *means* is done by the AI agent you use (Claude or otherwise) when it reads
-`context.md`. That is exactly why the chain ends at `review` and not at `context.md`: the
-interpretation happens outside the tool, and `review` is the place it is kept instead of
-evaporating with the chat session.
+**工具本身不解释视频含义，也不调用 LLM。** 字幕按原文读取，Whisper 负责语音识别，画面检测使用像素运算。工具生成可读材料，理解由读取 `context.md` 的 Agent 完成。`review` 将理解结果保存下来，避免只留在一次聊天中。
 
-Stages run strictly in order and each one is resumable. If a run is cut off by a timeout,
-call the same command again and completed stages are skipped. Every `<video>` command
-answers with the same `next` object saying which link of that chain is due, so an agent
-never has to work it out.
+各阶段按顺序执行并支持恢复。超时中断后，再次调用相同命令会跳过已完成阶段。各视频命令均通过 `next` 返回后续动作。
 
-## How do you know it kept the right screens?
+## 如何判断关键画面是否保留正确
 
-Frame selection is pixel math, not a model — but that only moves the question. **A detector
-cannot judge its own output.** The optional GUI exists to let you judge it, and to turn that
-judgement into a number.
+**检测器不能自行评判自己的结果。** 可选 GUI 用于人工检查，并将检查结果转为指标。
 
-![The analysis-video GUI with all seven windows open on the demo clip: Player, Gallery showing the six extracted frames with their timestamps and labels, Frame sync, Dialogue sync with the current line in bold, Compare report scoring detections against ground-truth flags, the hub listing source, subtitle, language and which windows are open, and the Timeline plotting the three detection signals against their baselines.](docs/media/gui-workbench.png)
+![GUI 工作台：播放器、画廊、画面对齐、讲解对齐、对比报告、主面板和时间线](docs/media/gui-workbench.png)
 
-*Seven windows, each a separate OS window you can put on whatever monitor you like. The hub
-on the right owns no canvas of its own — it lists the source, the analysis unit, and which
-windows are open. Rebuild this image with
-`uv run python examples/make_gui_screenshot.py --window workbench`.*
+*七个窗口均为独立系统窗口，可放在不同显示器上。右侧主面板列出来源、分析单元和已打开窗口。可用 `uv run python examples/make_gui_screenshot.py --window workbench` 重新生成截图。*
 
-**Mark what *had* to be extracted, then score the detector against it.** Watch the video and
-press <kbd>F</kbd> at any moment that should have produced a frame; that writes a
-**ground-truth flag** to `user_flags.json`. The Compare report matches your flags against
-what the detector actually kept, within a tolerance you set:
+**先标注必须保留的时刻，再评估检测器。** 播放时在应当抽帧的位置按 `F`，人工标记会写入 `user_flags.json`。Compare 报告在指定时间容差内，将标记与实际保留帧匹配：
 
-| | what it counts |
+| 指标 | 含义 |
 |---|---|
-**recall** | the share of *your* flags the detector found — what it **missed**
-**precision** | the share of its detections that landed near one of your flags — what it **kept for no reason**
+| **recall（召回率）** | 人工标记中被检测器命中的比例，用来检查遗漏 |
+| **precision（精确率）** | 检测结果中落在人工标记附近的比例，用来检查多余抽帧 |
 
-Both stay blank until you have flagged something — a detector scored against no ground truth
-is a number with nothing behind it. The tolerance defaults to **2 seconds**, and clicking a
-row jumps playback to that row's ground-truth flag, so a number always leads back to the
-frame it is about. `Export compare.json` writes the comparison out, so a threshold change can
-be argued with a diff rather than an impression. That is what turns "raise
-`--cut-area-threshold`" from a guess into a measurement.
+未添加人工标记时，指标保持空白。默认容差为 **2 秒**，点击报告行可跳转到相应人工标记。`Export compare.json` 可导出结果，方便比较不同阈值。指标是否有意义，也取决于人工标记是否完整。
 
-**The windows follow the CLI.** They watch the analysis directory — `metadata.json`,
-`transcript.json`, and the output folder itself — and redraw when it changes. Re-run
-`analysis-video analyze` at a different threshold in your terminal and the timeline, the
-gallery and the report update on their own; there is nothing to reopen and no polling loop.
-Because `frames` empties and rebuilds the unit's folder, those windows go blank while the
-re-run is in flight and fill back in when it lands. One case still needs a restart: if you
-opened the GUI on a directory that had no analysis unit yet, the first `frames` run is not
-picked up.
+**GUI 跟随 CLI 输出更新。** 它监视分析目录、`metadata.json` 和 `transcript.json`。换阈值重新运行 `analysis-video analyze` 后，时间线、画廊和报告自动刷新。由于 `frames` 会清空并重建单元目录，重跑期间窗口暂时清空，完成后恢复。例外是：启动 GUI 时若尚无分析单元，第一次 `frames` 的结果需要重启 GUI 才能识别。
 
-The outputs that carry the analysis — `state.json`, `transcript.json`, `metadata.json`,
-`frames.json` — are written to a temporary path and swapped in with a single rename, so a run
-killed by a timeout leaves the previous versions whole rather than truncated. **That is a
-property of the core, not a GUI feature**: it holds whether or not you ever open a window. It
-does not cover everything — the detector caches, the run index and the `context.md` an agent
-reads are still written in place, since a re-run rebuilds them. So the GUI does not lean on
-it: a read that lands mid-write leaves that panel empty and retries on the next watch event.
+`state.json`、`transcript.json`、`metadata.json` 和 `frames.json` 通过临时文件加单次重命名写入，减少超时中断留下半截文件的风险。**这是核心工具的行为，不依赖 GUI。** 检测缓存、分析索引和 `context.md` 仍原地写入，重跑会重建它们。GUI 若读到写入中的文件，会暂时清空相应面板，在下一次文件变化事件中重试。
 
-You need none of this to use the tool. The GUI is a separate package with its own version, so
-CLI-only users never download Qt — see [Install](#install-from-the-repository).
+使用 CLI 不需要 GUI，也不需要安装 Qt。参见[从 Git 仓库安装](#从-git-仓库安装)。
 
-## Keeping the analysis, and reclaiming the space
+## 保存分析与释放磁盘空间
 
 ```bash
-analysis-video review lecture.mp4 --write -   # body on stdin — your agent's analysis
-analysis-video review lecture.mp4             # no --write: just report the state
-analysis-video clean  lecture.mp4             # no --level: report only, deletes nothing
+analysis-video review lecture.mp4 --write -   # 从 stdin 读取 Agent 的分析正文
+analysis-video review lecture.mp4             # 不加 --write 时只查看状态
+analysis-video clean  lecture.mp4             # 不加 --level 时只报告，不删除
 analysis-video clean  lecture.mp4 --level images
 ```
 
-**`review`** keeps the analysis at `<video>.analysis/reviews/<run>.md` — deliberately
-outside the analysis unit, which is wiped every time frames are re-extracted at a different
-threshold. The tool owns only the header: which `context.md` was read and its sha256. That
-is what lets a later call answer `current` or `stale` — re-detect at a new threshold and
-the stored analysis marks itself out of date instead of quietly aging. The body is never
-written or rewritten by the tool. `--export-dir DIR` puts a second copy wherever you want
-one, without moving the original.
+**`review`** 将报告保存在 `<video>.analysis/reviews/<run>.md`，刻意放在分析单元目录外，因为重新抽帧会清空单元目录。工具只管理头部，记录所读 `context.md` 及其 SHA-256，用于判断 `current` 或 `stale`。正文由 Agent 编写，工具不会自动改写。`--export-dir DIR` 可另存副本，原报告保留。
 
-**`clean`** removes what can be rebuilt. Called with no `--level` it deletes nothing and
-only reports what is there and what each level would free. Levels are cumulative: `cache`
-drops the split video resource (no cost — frame extraction falls back to the original
-video), `images` also drops the full-resolution `frames/`. Never removed at any level:
-`reviews/`, `transcript.json`, the `read/` copies `context.md` links to, frames you ordered
-with `frame --at`, and the JSON records.
+**`clean`** 清理可重建内容。不加 `--level` 时只报告。清理级别累加：`cache` 删除拆分后的视频资源，后续抽帧回退到原视频；`images` 还删除全分辨率 `frames/`。任何级别均不删除 `reviews/`、`transcript.json`、文档引用的 `read/` 副本、通过 `frame --at` 请求的图片以及 JSON 记录。
 
-## Where the transcript comes from
+## 转录从哪里来
 
-A subtitle written by a person beats any recognizer: the proper nouns, the jargon, and the
-numbers are spelled the way the author meant, and the timings were already cut against the
-video. So the dialogue is taken from the **first source that works**:
+工具优先复用已有字幕，以保留专有名词、术语和已有时间对齐。按以下顺序选择**第一个可用来源**：
 
-| | Source | If it can't be used |
+| 顺序 | 来源 | 不可用时 |
 |---|---|---|
-1 | `--transcript FILE` — an `.srt` / `.vtt` / `.smi` file you name | **stops with exit 2** when the file yields nothing to use. You named this file; silently substituting another source would return something other than what you asked for |
-2 | **the subtitles this video already has** — every sidecar beside it (`lecture.ko.srt`, `lecture.srt`, `lecture.mp4.srt`) *and* every text track inside the container (demuxed by `split` to `subs/track<n>.srt`), ranked as **one** list | records why, then opens the next candidate; falls through only when every one is spent |
-3 | **Whisper**, decoding the original video's audio directly (no intermediate file) | if the video has no audio at all, the transcript is written empty rather than failing |
+| 1 | `--transcript FILE` 显式指定的 `.srt`、`.vtt` 或 `.smi` | 不存在、不可读或无字幕条目时，以退出码 **2** 停止，不擅自替换来源 |
+| 2 | 外挂字幕，如 `lecture.ko.srt`、`lecture.srt`、`lecture.mp4.srt`，以及容器内文本轨；后者由 `split` 提取到 `subs/track<n>.srt` | 合并为一个列表排序，记录拒绝原因后继续尝试，全部失败才进入下一步 |
+| 3 | Whisper 直接解码原视频音频 | 视频无音频时写入空转录，不报错 |
 
-Step 2 being a single step is the point: its candidates are ordered by **language first**
-and by where they came from only afterwards, so a container track in the language you
-asked for beats a sidecar file in a different one. Rank a whole pool ahead of the other
-instead, and "the right language" would only ever win inside a pool.
+第二步先按**语言**排序，再考虑来源。因此，符合目标语言的内嵌字幕可优先于其它语言的外挂字幕。
 
-Not every subtitle file is a transcript, so each candidate has to earn the slot. It is
-rejected — and the next candidate is opened — when it covers less than **30%** of the
-video's duration (the signature of a *forced* track that only translates foreign lines),
-has fewer than **5 cues**, runs past the end of the video (a subtitle belonging to some
-other file), or is more than **30% roll-up**, where each cue restates the one before it
-and grows.
+自动发现的候选字幕出现以下任一情况，会被拒绝：
 
-That last one is what **auto-generated captions** look like. They are refused on purpose:
-re-using another engine's speech recognition is strictly worse than running Whisper, where
-you choose the model and the output records which engine produced it. Embedded tracks are
-filtered earlier still — bitmap subtitles (PGS, VobSub) carry no text at all, and tracks
-the container flags `forced` are never extracted.
+- 覆盖视频时长不足 **30%**，可能只是翻译少量外语对白的强制字幕。
+- 少于 **5 条**字幕。
+- 时间超出视频末尾，可能对应另一段视频。
+- 超过 **30%** 属于滚动累加字幕（roll-up），即后一句重复并扩展前一句。
 
-Those four checks belong to step 2, where the tool is choosing among candidates it found
-for itself. **Name a file with `--transcript` and the choosing is already done**: the file
-is used even if a check would have refused it, and the finding becomes a line in
-`source.notes` plus a warning on stderr. That is how you use a partial forced-subtitle
-track deliberately. What still stops the run at step 1 is a file with nothing in it to
-use — missing, unreadable, or holding no cues at all.
+上游用滚动重复作为自动字幕的识别线索，倾向于重新运行可指定模型、可记录来源的 Whisper。这是当前实现的取舍，并不表示所有自动字幕都会被识别出来，或一定比 Whisper 差。PGS、VobSub 等内嵌位图字幕没有可直接读取的文本；容器标记为 `forced` 的字幕轨也不会提取。
 
-Every step is written to `transcript.json` under `source`: `kind`
-(`explicit` · `sidecar` · `embedded` · `whisper` · `none`), the file path or track index,
-cue count, coverage, and a note for each source that was passed over. You can always tell
-why Whisper ran.
+上述检查用于自动选择来源。**通过 `--transcript` 指定文件时，来源已由你选定**：即使未通过质量检查，工具也会使用，并把问题写入 `source.notes`、输出 stderr 警告。不存在、不可读或完全无条目的文件仍会使任务停止。
 
-`--no-subtitles` skips the ladder entirely and transcribes the audio — for a video that
-arrived with auto-generated captions attached, or when you want the audio's version. And
-if you swap the subtitle file and run again, the transcription is redone without
-`--force` — the path and size of the **top-ranked sidecar** are recorded as input to the
-stage, so replacing it invalidates the result the way a different video would. (Only that
-one file is watched: a run whose winner was a container track still records the sidecar,
-and `--force` is what re-runs the choice.)
+来源记录保存在 `transcript.json` 的 `source`，包括 `kind`（`explicit`、`sidecar`、`embedded`、`whisper`、`none`）、路径或轨道编号、字幕数量、覆盖率和跳过其它候选的原因。
 
-Whenever a new transcript is actually written — that case, or an explicit
-`transcribe --force` — the `frames` stage goes back to incomplete and has to run again.
-`context.md` distributes the dialogue over the screens, so a rebuilt transcript makes the
-previous build stale; running `frames` (or `analyze`) after a re-transcription is the
-step that brings them back into agreement.
+`--no-subtitles` 跳过字幕选择，直接识别音频。替换字幕后重跑，可能无需 `--force` 即会重建转录：工具将**排名最高的外挂字幕**的路径和大小作为阶段输入记录。这里只跟踪该候选，不是所有字幕的内容哈希；需要确保重新选择来源时使用 `--force`。即使上次选中了内嵌轨道，所记录的外挂候选仍参与此判断。
 
-### Which language, and why nothing is translated
+真正写入新转录后，包括执行 `transcribe --force`，`frames` 会重新标记为未完成。因为 `context.md` 将讲解分配给画面，转录更新后需再运行 `frames` 或 `analyze`，使它们恢复一致。
 
-**`--sub-lang CODE` says which language you want the subtitles in.** It is the **first**
-key of rung 2's ranking, and that ranking spans sidecar files and container tracks
-together — so this flag, not the source, decides what is opened first: the language you
-asked for, then candidates that declare no language at all (an untagged `lecture.srt` is
-the file you put there yourself; an untagged track is usually the container's only
-dialogue track), then everything else. Source only breaks a tie between candidates that
-are equal on language: a file you placed beside the video, then a track that merely came
-with the container. It never rejects anything — a subtitle in the wrong language still
-beats no subtitle, so a mismatch is a demotion, and if nothing matches the best remaining
-candidate is used anyway. `ko` and `kor` count as the same language (ISO 639-1 vs 639-2),
-and region subtags are ignored (`ko` = `ko-KR`).
+### 语言选择，以及为什么不自动翻译
 
-**With no flag the target language is your system locale** (`LC_ALL` > `LC_MESSAGES` >
-`LANG` > `LANGUAGE`, reduced to its primary tag: `ko_KR.UTF-8` → `ko`). On a Korean
-desktop `lecture.ko.srt` is therefore picked over `lecture.en.srt` with nothing passed at
-all — and the same command can pick differently on a machine set to another language,
-which is why the resolved target and the runners-up are recorded in `source.notes`. `C`,
-`POSIX`, or no locale set means no language preference, not an error. Note that
-**`--language` is a different flag**: it tells Whisper what language the *speech* is in and
-has no say in which subtitle is chosen. The two are separate because they can disagree —
-an English lecture you want to read with the Korean subtitle shipped beside it.
+**`--sub-lang CODE` 指定字幕语言偏好。** 优先级为：目标语言、未声明语言的字幕、其它语言。语言相同时，外挂文件优先于容器内轨道。语言不匹配只降低优先级，不直接淘汰；没有匹配项时仍会使用剩下最合适的字幕。工具将 `ko` 和 `kor` 视为同一种语言，并忽略地区子标签，如 `ko` 与 `ko-KR`。
 
-**Nothing is translated.** The subtitle that won, or Whisper's output, may well be in
-another language than the one you asked for; when that happens the run says so and leaves
-the dialogue exactly as it is. Three fields record it: `source.language` in
-`transcript.json` (what the transcript actually is — declared by the filename or the
-container, detected by the model for Whisper), `source.target_language` beside it (what
-was asked for, whether by flag or by locale), and `language_mismatch` in the command's
-JSON result (whether the two differ; `source.notes` says the same in one sentence). Read
-that flag rather than comparing the two strings, since it knows `ko` = `kor`. Translating
-is out of scope on purpose: the dialogue is the material you line up against what is on
-screen, and a translated line no longer matches the words in the frame. Whisper's own
-translate mode only ever produces English, so it could not serve a request for Korean
-either. Turning a mismatch into text you can read is the job of the agent reading
-`context.md`.
+**未指定参数时按系统语言环境选择**，优先级为 `LC_ALL` > `LC_MESSAGES` > `LANG` > `LANGUAGE`，只取主要语言标签，例如 `ko_KR.UTF-8` → `ko`。同一命令在不同系统语言下可能选中不同字幕，实际目标和候选情况会写入 `source.notes`。`C`、`POSIX` 或未设置语言环境，表示无语言偏好。
 
-### If you downloaded the video
+**`--language` 是另一个参数**：告诉 Whisper 音频中的讲话语言，不参与字幕选择。两者分开，是因为音频语言和希望阅读的字幕语言可能不同。
 
-Downloading is out of scope: this tool reads local files and never fetches content. But
-`yt-dlp`'s default layout is already the one it looks for.
+```bash
+# 优先选取中文字幕
+analysis-video analyze lecture.mp4 --sub-lang zh
+
+# 没有可用字幕、需识别中文语音时，提供语音语言提示
+analysis-video analyze lecture.mp4 --language zh
+```
+
+**工具不自动翻译。** 最终字幕或 Whisper 输出可能与请求语言不同，此时保留原文并报告不匹配：
+
+- `source.language`：实际转录语言，来自文件名、容器声明或模型检测。
+- `source.target_language`：通过参数或系统环境确定的目标语言。
+- 命令 JSON 的 `language_mismatch`：是否不匹配；`source.notes` 也会说明。
+
+应读取 `language_mismatch`，而非直接比较字符串，因为判定逻辑会处理 `ko` 与 `kor` 等形式。翻译交给后续 Agent；Whisper 自带翻译模式只输出英语，也无法直接满足任意目标语言要求。
+
+### 如果视频来自下载
+
+下载不在本工具范围内，它只读取本地文件。`yt-dlp` 的常见命名方式可以被识别：
 
 ```bash
 yt-dlp --write-subs --sub-langs ko --convert-subs srt <url>
-# → lecture.mp4 + lecture.ko.srt      ← picked up with no extra flags
+# → lecture.mp4 + lecture.ko.srt，可自动发现
 ```
 
-- **`--write-subs` only — never `--write-auto-subs`.** The two write the *same filename*
-  (`lecture.ko.vtt`), so nothing in the name says which one you got. The roll-up check
-  usually catches machine captions, but it is a content heuristic, not a guarantee; the
-  reliable move is not to download them.
-- `--convert-subs srt` is optional — `.vtt` and `.smi` are read as they are. `.ass` is not
-  supported.
-- The language tag is read as the **first piece after the video's name**, not the last piece
-  before the extension: `lecture.ko.srt` declares `ko`, but `lecture.720p.ko.srt` declares
-  `720p` — the file is still a candidate, just with no language the picker can match.
-- Downloading several languages leaves several candidates, so say which one you mean with
-  **`--sub-lang ko`** — or leave it out and let your system locale decide, as above.
-  (`--language` is a different flag: the speech hint Whisper uses when it has to listen to
-  the audio. It has no say in which subtitle is chosen.)
+这里保留上游韩语示例，使用时根据来源提供的字幕语言调整 `--sub-langs`。
 
-### Speech-to-text backends
+- 上游建议用 **`--write-subs`** 而非 `--write-auto-subs`，因为两者可能生成相同文件名，仅凭名称无法判断来源，滚动重复检查也不是可靠认证。
+- `--convert-subs srt` 可省略，工具也读取 `.vtt` 和 `.smi`；不支持直接读取 `.ass` 外挂字幕。
+- 语言标签取自**视频基名后的第一段**：`lecture.ko.srt` 被视为 `ko`，但 `lecture.720p.ko.srt` 会被视为 `720p`。后者仍是候选，但语言难以正确匹配。
+- 多种字幕可用时，用 **`--sub-lang ko`** 明确偏好，或交由系统语言环境决定。`--language` 只影响 Whisper。
 
-Installed by the `[stt]` extra, and only reached when no usable subtitle exists. Chosen
-automatically per platform; transcription runs on your machine and no audio is sent
-anywhere.
+### 语音识别后端
 
-| Environment | Backend | Note |
+通过 `[stt]` 安装，仅在无可用字幕时调用。按平台自动选择，音频在本机处理。
+
+| 环境 | 后端 | 上游验证说明 |
 |---|---|---|
-macOS Apple Silicon | `mlx-whisper` (Metal) | measured 37.6× realtime with `tiny` |
-NVIDIA GPU | `faster-whisper` (float16) | `[cuda]` extra, **not verified on real hardware** |
-Intel Mac · Linux · Windows | `faster-whisper` (CPU int8) | |
+| macOS Apple Silicon | `mlx-whisper`（Metal） | `tiny` 测得约实时速度的 37.6 倍 |
+| NVIDIA GPU | `faster-whisper`（float16） | 使用 `[cuda]`；上游尚未在实际硬件上验证 |
+| Intel Mac、Linux、Windows | `faster-whisper`（CPU int8） | 具体速度取决于设备和模型 |
 
-Override with `--stt-backend` or `ANALYSIS_VIDEO_STT`. Requesting a backend that is not
-installed exits with code 4 rather than silently falling back to the other one — and so
-does reaching this rung at all with the extra absent. That failure names the install
-command and lists why every subtitle candidate was passed over, because "put a `.srt` next
-to the video" is often the better answer than installing 872MB.
+可通过 `--stt-backend` 或 `ANALYSIS_VIDEO_STT` 覆盖自动选择。请求未安装的后端时退出码为 4，不会悄悄切换后端；真正需要语音识别却缺少依赖时也如此。错误会给出安装命令，并列出字幕候选被跳过的原因。
 
-Model weights are a **separate** download, from Hugging Face, the first time Whisper
-actually runs (`tiny` ≈ 74MB · default `small` ≈ 460MB · `large` ≈ 3.1GB), and are cached
-afterwards. `analysis-video doctor` reports cache state without touching the network.
+模型权重在首次实际运行 Whisper 时从 Hugging Face **另外下载**并缓存：`tiny` 约 74 MB、默认 `small` 约 460 MB、`large` 约 3.1 GB。`analysis-video doctor` 不联网即可报告缓存状态。
 
-## Output contract for agents
+## 面向 Agent 的输出约定
 
-- **stdout** — exactly one JSON object per call: `{"ok": true, ...}` or
-  `{"ok": false, "error": {"kind", "message", "hint"}}`. Exceptions: `agent-guide` prints
-  Markdown, and `--help` / `--version` print plain text.
-- **stderr** — human-readable progress logs, never parse them
-- **exit codes** — `0` ok · `1` internal · `2` bad input · `3` stage order violation ·
-  `4` something the run needed is missing — raised where the need arises, not where the
-  environment is inspected (`doctor` exits 0 on a machine with no speech recognition,
-  because subtitles need none)
-- **paths** — always absolute, so the working directory never matters. `<video>` takes
-  either the video file or the `.analysis` directory of a run you already have
-- **resume** — re-running a command skips completed stages
-- **`next`** — every `<video>` command ends with the same object, so the caller never has
-  to know which command it just ran:
+- **stdout**：每次调用一个 JSON 对象，形如 `{"ok": true, ...}`，或包含 `kind`、`message`、可选 `hint` 的错误对象。例外：`agent-guide` 输出 Markdown，`--help` 和 `--version` 输出纯文本。
+- **stderr**：供人阅读的进度日志，不应作为程序解析接口。
+- **退出码**：`0` 成功、`1` 内部错误、`2` 输入错误、`3` 阶段顺序错误、`4` 缺少本次运行实际需要的能力。`doctor` 不会仅因缺少可选语音后端而失败。
+- **路径**：输出使用绝对路径。`<video>` 可为视频文件或已有 `.analysis` 目录。
+- **恢复**：重跑会跳过已完成阶段。
+- **`next`**：视频命令使用同一结构说明下一步：
 
 ```json
 {"do": "run",  "command": "analysis-video analyze …", "why": "…"}
@@ -553,172 +411,127 @@ afterwards. `analysis-video doctor` reports cache state without touching the net
 {"do": "done", "why": "…"}
 ```
 
-`run` hands you a command to execute. `read` hands you the files to open plus the command
-that writes the result back — with `cost` saying what opening them is worth in tokens
-*before* you open them. `done` means answer the user. `status` reports the same object
-alongside a `runs[]` list carrying each unit's `context.md` path and its review state.
+`run` 提供命令，`read` 提供需阅读的文件、写回命令和成本，`done` 表示可以交付。`status` 另有 `runs[]`，包含各单元的 `context.md` 路径及报告状态。
 
-**Analysis directories are not upgraded across versions.** `state.json` and
-`metadata.json` record the format they were written in (currently
-`analysis-video/state@4` and `analysis-video/metadata@3`), it is checked on every read, and
-a directory from an older version is refused — `schema-mismatch`, exit 2, with a hint to
-pass a fresh `--out` or delete the directory and analyze the video again. There is no
-migration path, deliberately: letting a half-recognized directory through only moves the
-failure later and deeper, where it looks like a bug in the tool instead of something you
-can fix. Nothing in the directory is deleted for you, and the video is never touched.
+**分析目录不进行跨格式版本迁移。** 当前 `state.json` 和 `metadata.json` 分别记录 `analysis-video/state@4`、`analysis-video/metadata@3`。格式不匹配时返回 `schema-mismatch` 和退出码 2，提示使用新 `--out`，或自行删除旧分析目录后重跑。工具不会替你删除原目录，也不会修改原视频。
 
-Full contract: [`packages/core/README.md`](packages/core/README.md).
+完整约定见 [packages/core/README.md](packages/core/README.md)。
 
-## Platform support
+## 平台支持
 
-Python 3.11–3.14. Install resolution is verified on every combination below.
+支持 Python 3.11–3.14。以下为上游的安装依赖解析验证结果，不等同于所有硬件组合都经过完整运行测试。
 
-| | macOS Apple Silicon | macOS Intel | Linux x86_64 / ARM64 | Windows x64 | Windows ARM64 |
+| Python | macOS Apple Silicon | macOS Intel | Linux x86_64 / ARM64 | Windows x64 | Windows ARM64 |
 |---|---|---|---|---|---|
-Python 3.11–3.13 | ✅ | ✅ | ✅ | ✅ | ❌ |
-Python 3.14 | ✅ on macOS 14+ | ⚠️ no `[stt]` backend exists | ✅ | ✅ | ❌ |
+| 3.11–3.13 | ✅ | ✅ | ✅ | ✅ | ❌ |
+| 3.14 | ✅，macOS 14+ | ⚠️ 无可用 `[stt]` 后端 | ✅ | ✅ | ❌ |
 
-⚠️ means the tool installs and analyses subtitled video end to end; the `[stt]` extra
-resolves there but no upstream backend publishes a wheel for that combination. ❌ is the
-base install itself: `opencv-python-headless` has no Windows ARM64 wheel.
+⚠️ 表示可安装并完整处理有字幕的视频，但该组合缺少上游语音后端 wheel。❌ 表示基础安装受限：`opencv-python-headless` 没有 Windows ARM64 wheel。
 
-Apple Silicon on 3.14 was ⚠️ until MLX started publishing cp314 wheels in 0.32; those are
-tagged `macosx_14_0` and newer, so macOS 13 with 3.14 is still ⚠️ — there is no older MLX
-to fall back to for that Python.
+Apple Silicon 的 Python 3.14 曾受限，直到 MLX 0.32 提供 cp314 wheel；其要求 macOS 14 或更新版本，因此 macOS 13＋Python 3.14 仍属于 ⚠️。
 
-Known limits (upstream wheel availability, install size, transcription verification
-status) are listed honestly in [`packages/core/README.md`](packages/core/README.md).
+依赖、安装体积和转录验证状态的限制见 [packages/core/README.md](packages/core/README.md)。
 
-## FAQ
+## 常见问题
 
-**Claude already summarizes YouTube videos. What's missing?**
-The screen. That summary comes from the subtitles — fine for a talking-head interview, lossy
-for anything taught on screen: the slide, the code, the diagram, the equation being worked
-out. This tool reads the same subtitles, but does not stop there: it restores the visual
-half and pins each line of speech to the screen it belongs to.
+**Agent 已能根据 YouTube 字幕总结，还缺什么？**
 
-**My video already has subtitles — will it use them, or run Whisper anyway?**
-It uses them, as long as they hold up: a sidecar file next to the video or a text track
-inside the container is preferred over Whisper, and `--transcript FILE` names one directly.
-Whisper is then never loaded — which is why that path also needs no `[stt]` extra and no
-network. Auto-generated captions and forced (foreign-lines-only) tracks are rejected, and
-that is the case where Whisper runs instead. See
-[Where the transcript comes from](#where-the-transcript-comes-from).
+缺少画面。口播字幕可能足够，依赖幻灯片、代码、图解和板书的教学则会丢失信息。本工具补充图片，并将讲解与画面对齐。
 
-**Claude can analyze a screen recording — doesn't that cover it?**
-Claude Cowork's "Record a skill" does take a recording, but converts it first: what it keeps
-is a set of screenshots plus your input events plus the audio narration, and the video
-itself is not retained. That is the same decomposition this tool performs — scoped to
-capturing a workflow, on macOS, inside that one product. It does not produce a portable file
-for an arbitrary lecture video, and the Messages API has no video input at all (animated
-image formats are read as their first frame only).
+**视频已有字幕，还会运行 Whisper 吗？**
 
-**Gemini accepts video directly — why would I use this?**
-Three reasons. Fixed-rate sampling is the wrong shape for screen-stable content: at the
-default 1 fps an hour of lecture is ~3,600 frames, nearly all duplicates, and Google's own
-docs tell you to hand-tune the rate down for lectures — this tool does that adaptively, by
-detecting screen changes. Second, you get a **file**, not a one-shot API call: `context.md`
-can be grepped, indexed for RAG, committed, and re-read for free. Third, it works with
-models that take no video at all, and it never uploads yours.
+字幕可用就优先复用，也可用 `--transcript FILE` 指定，此时无需 Whisper、`[stt]` 或模型下载。自动选择时，不符合覆盖率、数量、时间或滚动重复要求的字幕会跳过。见[转录从哪里来](#转录从哪里来)。
 
-**Does it upload my video anywhere?**
-No. Video decoding, scene detection, and transcription all run locally. The only network
-access is the one-time download of Whisper model weights — and when the transcript comes
-from a subtitle file or subtitle track, even that never happens: reading subtitles needs no
-model, so such a video can be analyzed on a fully offline machine.
+**能分析录屏的 Agent 产品已经够用了吗？**
 
-**How much disk does the analysis directory take?**
-More than the video: measured at **1.9–2.8× the source**, or about **4.48MB per minute** —
-roughly 0.27GB for a one-hour lecture, 2.7GB for ten of them. It used to be 5.85MB/min;
-dropping the intermediate audio file took 1.92MB/min off that (a third of the directory)
-and the reading copies added 0.55MB/min back. `analysis-video clean <video>` reports what
-is reclaimable before deleting anything — on a measured sample `--level images` took a
-directory from 9.8MB to 1.4MB. It never touches `reviews/`, `transcript.json`, the `read/`
-images `context.md` links to, or frames you ordered with `frame --at`, so nothing that
-would need an LLM or a fresh transcription to rebuild is ever removed.
+本工具侧重把任意本地教程转成可携带、可检查、可重复使用的文件。上游以 Claude Cowork 的工作流录制为对照；外部产品能力可能更新，但文件化处理可以独立使用。
 
-**The context is still too large for my model. What do I cut?**
-Open fewer images before extracting fewer: `context.md` states what opening all of them
-costs, and each section's time range tells you which screens were held longest. If you do
-want fewer extracted, raise the cut-area threshold — `analysis-video agent-guide` is the
-single source of truth for those flags and their values, generated from the code constants.
-This README deliberately keeps no second copy of them.
+**模型能直接接收视频，为什么还要用它？**
 
-**Do I need to install ffmpeg?**
-No. PyAV bundles its own decoders.
+稳定课件的固定采样可能反复读取相似画面。这里按变化选择候选帧，生成可搜索、可建索引、可版本管理的文件，也适用于只支持读图的模型。复用文件避免重新解析视频，但再次交给付费模型阅读仍可能收费。
 
-**How big is the install?**
-Measured on macOS Apple Silicon: **108MB downloaded, 308MB on disk** — no whisper backend,
-no torch. Adding `[stt]` takes it to **326MB / 1,180MB**, and 476MB of that is a `torch`
-this tool never imports (an upstream dependency declares it unconditionally). On Linux the
-extra costs about 70MB rather than 218MB, because neither torch nor MLX is involved there.
-Whisper model weights are a separate download on first use.
+**会上传视频吗？**
 
-**Do I need `[stt]`?**
-Only for video with no usable subtitle. A subtitle file beside the video, a text track
-inside the container, or `--transcript FILE` all work on the base install with no model and
-no network. `analysis-video doctor` tells you what the current install can do and exits 0
-either way; the run that actually needs a backend and cannot find one exits 4 and names the
-install command.
+本工具的解码、画面检测、语音识别都在本地运行。首次识别可能下载模型权重；有字幕和已安装依赖时可离线解析。后续 Agent 是否发送产物到云端，取决于模型配置。
 
-**Can I use it without installing anything?**
-Yes — `uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video …` runs it in a throwaway environment, the Python
-equivalent of `npx`. Before the first release, point it at the repository instead:
-`uvx --from 'git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core' analysis-video …`.
+**分析目录占多少磁盘？**
 
-**Is there an MCP server?**
-No, deliberately. The CLI already returns structured JSON with an exit-code contract; an
-MCP wrapper around it would be a 1:1 restatement with an extra process to keep running.
-`install-skill` gives agents the same discoverability with none of that.
+上游样本约为原视频的 **1.9–2.8 倍**，或约 **4.48 MB/分钟**，一小时约 0.27 GB，十小时约 2.7 GB。这不是固定比例，会随视频和帧数变化。去掉中间音频曾减少约 1.92 MB/分钟，阅读副本又增加约 0.55 MB/分钟。
 
-**Which video formats work?**
-Whatever PyAV/FFmpeg decodes — MP4, MOV, MKV, WebM, and so on. Note that Qt's bundled
-FFmpeg cannot decode AV1, which is why playback in the GUI uses PyAV too.
+`analysis-video clean <video>` 先报告可回收空间。上游样本中 `--level images` 将目录从 9.8 MB 缩到 1.4 MB，报告、转录、阅读副本和按需图片均保留。
 
-**Does it work on non-slide video?**
-It is designed for screen-stable content — lectures, screencasts, slide decks, coding
-tutorials, whiteboard recordings. Continuously moving footage produces many screen
-changes and is not the target.
+**上下文仍太大，先减少什么？**
 
-**Can I analyze only part of a video?**
-Yes: `analysis-video analyze lecture.mp4 --range 120-300 --range 900-1200`. Each range
-becomes an independent analysis unit; ranges are never merged.
+先少读图片，再考虑少抽帧。`context.md` 提供图片成本和时间范围。确需少抽帧时可提高 cut-area 阈值，具体参数以 `analysis-video agent-guide` 为准。
 
-**What if I need a frame the detector had no reason to pick?**
-`analysis-video frame lecture.mp4 --at 421.8 --reason "why this moment matters"` — an
-on-demand single frame after the fact.
+**需要安装 FFmpeg 吗？**
 
-## Repository layout
+不必单独安装命令行程序，PyAV 发行包自带所需解码组件。
 
-| Package | Role |
-|---|---|
-[`packages/core`](packages/core) — `analysis-video` | **The product.** Complete on its own |
-[`packages/gui`](packages/gui) — `analysis-video-gui` | Debugging GUI for reviewing output and tuning detection (PySide6) |
-[`examples`](examples) | Scripts that draw the demo clip and the figures in this README |
+**安装体积多大？**
 
-The CLI is the product; the GUI is a verification tool. They are published as separate
-Python packages with independent versions — fixing the GUI does not require re-releasing
-the core, and CLI-only users never download Qt.
+上游 macOS Apple Silicon 样本：基础安装下载 108 MB、占盘 308 MB；加入 `[stt]` 后为 326 MB / 1,180 MB，其中约 476 MB 为依赖引入的 torch。Linux 语音依赖增加约 70 MB。模型权重另计。
 
-## Development
+**必须安装 `[stt]` 吗？**
+
+无可用字幕、需要识别语音时才需要。字幕文件和文本轨均可使用基础安装。`doctor` 报告能力，实际缺少所需后端的任务才以退出码 4 结束。
+
+**可以不预先安装工具就运行吗？**
+
+用 `uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video …`，由 uv 管理临时环境，仍会按需下载依赖。若要运行本地修改，请参见[从本地源码安装](#从本地源码安装)。
+
+**有 MCP 服务吗？**
+
+没有。CLI 已提供结构化 JSON 和退出码，`install-skill` 提供 Agent 入口，无需额外常驻进程。
+
+**支持哪些视频格式？**
+
+PyAV/FFmpeg 能解码的格式，例如 MP4、MOV、MKV、WebM。上游因所用 Qt 内置 FFmpeg 的 AV1 解码限制，GUI 播放也使用 PyAV。
+
+**适合非课件视频吗？**
+
+主要面向画面稳定的课程、录屏、幻灯片、代码教程和白板教学。持续运动的视频会产生大量变化事件，并非当前检测方案的主要目标。
+
+**可以只分析部分视频吗？**
 
 ```bash
-uv sync          # uv workspace — both packages, every extra ([stt], [viz], …)
-uv run pytest    # core + GUI tests
+analysis-video analyze lecture.mp4 --range 120-300 --range 900-1200
 ```
 
-Release procedure: [`docs/RELEASING.md`](docs/RELEASING.md).
-Changes: [`CHANGELOG.md`](CHANGELOG.md).
+每个范围形成独立分析单元，不会自动合并。
 
-## License
+**需要的画面没被自动选中怎么办？**
 
-MIT ([LICENSE](LICENSE)). The GUI depends on PySide6-Essentials (LGPL), which carries its
-own notice obligations when redistributed; the core CLI does not.
+可按时间补取单帧并记录原因：
+
+```bash
+analysis-video frame lecture.mp4 --at 421.8 --reason "检查这一时刻的完整代码"
+```
+
+## 仓库结构
+
+| 目录 / 包 | 用途 |
+|---|---|
+| [packages/core](packages/core) — `analysis-video` | 核心 CLI，可独立使用 |
+| [packages/gui](packages/gui) — `analysis-video-gui` | 检查结果、调试参数的 PySide6 GUI |
+| [examples](examples) | 生成演示视频与 README 配图的脚本 |
+
+CLI 是核心产品，GUI 是验证工具。两者独立发布并分别管理版本，修复 GUI 不需重新发布核心，CLI 用户也不必下载 Qt。
+
+## 开发
+
+```bash
+uv sync          # 同步 uv 工作区依赖；所需可选依赖请按环境显式启用
+uv run pytest    # 核心与 GUI 测试
+```
+
+发布流程：[docs/RELEASING.md](docs/RELEASING.md)。
+更新记录：[CHANGELOG.md](CHANGELOG.md)。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。GUI 依赖 PySide6-Essentials（LGPL），再分发时需遵守其相关声明义务；核心 CLI 不依赖该 GUI 组件。
 
 ---
 
-<sub>Keywords: video to markdown · video to text for LLM · lecture video analysis ·
-screencast to text · slide extraction · keyframe extraction · scene detection ·
-Whisper transcription CLI · SRT VTT SMI subtitle to transcript · local speech to text ·
-AI agent tool · LLM context from video ·
-video RAG preprocessing · multimodal context · Claude Code skill · offline video analysis</sub>
+关键词：视频转 Markdown · 视频转文字 · 课程视频分析 · 录屏解析 · 幻灯片提取 · 关键帧提取 · 场景检测 · Whisper 转录 · SRT / VTT / SMI 字幕 · 本地语音识别 · AI Agent 工具 · 视频知识提取 · 多模态上下文 · Claude Code Skill · 离线视频解析

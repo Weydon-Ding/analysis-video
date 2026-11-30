@@ -75,29 +75,3 @@ jobs:
             python3 .github/scripts/changelog_section.py "$dist" "$version" >/dev/null
             echo "ok: $dist $version"
           done
-
-  skill-sync:
-    # 根 SKILL.md 由 skill.py 模板生成，供仓库发现使用；CI 核对以防手工副本漂移。
-    name: 检查根 Skill 与生成结果一致
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.0.0
-        with:
-          enable-cache: true
-      - name: 核对
-        run: |
-          set -euo pipefail
-          if [ ! -f SKILL.md ]; then
-            echo "::error file=SKILL.md::根目录缺少 SKILL.md，请用 skill.py 模板生成并放到仓库根目录。"
-            echo "  uv run --package analysis-video analysis-video install-skill --dir \"\$(mktemp -d)\""
-            exit 1
-          fi
-          # 从 install-skill 返回 JSON 读取生成路径，不重复拼装。
-          generated=$(uv run --package analysis-video analysis-video \
-                        install-skill --dir "$RUNNER_TEMP/skill-check" | jq -r .path)
-          if ! diff -u "$generated" SKILL.md; then
-            echo "::error file=SKILL.md::根 SKILL.md 与 render_skill() 不一致。请修改 skill.py，再用 install-skill 生成并替换根文件。"
-            exit 1
-          fi
-          echo "ok: 根 SKILL.md 与生成结果一致"

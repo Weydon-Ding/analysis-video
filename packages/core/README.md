@@ -210,9 +210,30 @@ which alone was 1.92MB/min; the reading copies add 0.55MB/min.) On a measured sa
 uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" analysis-video install-skill
 ```
 
-Installs a short Claude Code personal skill at `~/.claude/skills/analysis-video/`,
+Installs SKILL.md, LICENSE and references/maintenance.md at `~/.claude/skills/analysis-video/`,
 recognized from **any project folder**. No plugin, no marketplace, no MCP server to keep
 running.
+
+For an existing uv project:
+
+```sh
+uv add "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
+uv run --locked analysis-video install-skill --dir ./.claude/skills
+```
+
+Restore the environment with `uv sync --locked`. To update, run
+`uv lock --upgrade-package analysis-video`, then `uv sync --locked` and regenerate
+the Skill at the same location. Global-tool and uvx users use their installation
+method's update commands above and then regenerate the Skill.
+
+The Skill links to `references/maintenance.md` for setup, updates and environment
+repair; ordinary analysis does not need that reference. Project instructions take
+priority; otherwise, it follows the existing installation method and source.
+Apply the same launcher to `next.command`.
+`--dir` names the Skills parent directory. Reinstallation repairs missing supporting files
+and leaves identical files untouched. Automatic discovery depends on the agent's
+search paths. Change generated content in the source template
+`packages/core/src/analysis_video/skill.py` and regenerate it.
 
 For harnesses without a skill mechanism (Codex, Cline, Cursor, anything reading
 `AGENTS.md`):
@@ -516,7 +537,7 @@ version, so installing this CLI never pulls in Qt.
 ## Links
 
 - **Source & issues**: https://github.com/Weydon-Ding/analysis-video
-- **简体中文文档**: https://github.com/Weydon-Ding/analysis-video/blob/main/README.zh.md
+- **简体中文文档**: https://github.com/Weydon-Ding/analysis-video/blob/main/README.md
 - **Changelog**: https://github.com/Weydon-Ding/analysis-video/blob/main/CHANGELOG.md
 
 ## License
