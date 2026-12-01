@@ -1,6 +1,4 @@
-"""落地页生成器：共享模板与各语言正文生成独立 URL，便于搜索索引。布局集中在 template.html，正文放 body.en.html 与 body.zh.html。仅用标准库，不引入前端构建依赖。FAQ 结构化数据从可见正文解析，避免维护两份不一致的问答。
-
-运行 python site/build.py 输出 _site；使用 --base 空值及 --out 可本地预览。"""
+"""构建中文展示页与旧路径跳转；仅用标准库，FAQ 从正文提取。"""
 from __future__ import annotations
 
 import argparse
@@ -27,61 +25,35 @@ CF_BEACON = (
     f" data-cf-beacon='{{\"token\": \"{CF_BEACON_TOKEN}\"}}'></script>"
 )
 
-REPO = "https://github.com/hwanyong/analysis-video"
-PYPI = "https://pypi.org/project/analysis-video/"
+REPO = tomllib.loads((ROOT / "packages/core/pyproject.toml").read_text("utf-8"))["project"]["urls"]["Repository"]
+INSTALL = f"{REPO}/blob/main/docs/INSTALLATION.md"
 
 # 正文图片以 docs 为唯一来源，构建时复制，避免 README 与网页各维护一份。
 MEDIA = ("context-example.png", "gui-timeline.png", "gui-workbench.png", "og-card.png",
          "loop-en.svg", "loop-zh.svg", "pipeline-en.svg", "pipeline-zh.svg")
 
 STRINGS = {
-    "en": {
-        "path": "",
-        "og_locale": "en_US",
-        "title": "analysis-video — Turn video into AI-readable context",
-        "description": (
-            "Convert lecture and screencast video into one Markdown file an LLM can read "
-            "— keyframes, timestamps and transcript, aligned screen by screen. Local, no API key."
-        ),
-        "og_image_alt": (
-            "analysis-video — turn video into AI-readable context. "
-            "uvx analysis-video@latest analyze lecture.mp4"
-        ),
-        "nav_label": "Project links",
-        "alt_label": "中文",
-        "footer_note": (
-            "analysis-video is an open-source command-line tool. "
-            "It reads local files only and never uploads your video."
-        ),
-        "app_description": (
-            "Command-line tool that converts lecture, screencast, and slide-based video into a "
-            "single Markdown file for LLMs: keyframes selected by screen change, the time range "
-            "each screen was shown, and the transcript aligned screen by screen. Runs locally "
-            "with no API key and no upload."
-        ),
-    },
     "zh": {
-        "path": "zh",
+        "path": "",
         "og_locale": "zh_CN",
         "title": "analysis-video — 将视频变为 AI 可读的上下文",
         "description": (
             "将教学和录屏视频转为 LLM 可读的 Markdown，按画面对齐关键帧、时间与对白。"
-            "全程本地运行，无需 API 密钥。"
+            "支持字幕、本地识别和远程 ASR，自动生成 HTML 查看页。"
         ),
         "og_image_alt": (
             "analysis-video — 将视频变为 AI 可读的上下文。"
-            "uvx analysis-video@latest analyze lecture.mp4"
+            "关键帧、时间与对白。"
         ),
         "nav_label": "项目链接",
-        "alt_label": "English",
         "footer_note": (
             "analysis-video 是开源命令行工具，只读取本地文件，"
-            "不会上传视频。"
+            "显式启用远程 ASR 时会上传音频到指定服务。"
         ),
         "app_description": (
             "将教学、录屏与幻灯片视频转为 LLM 可读 Markdown 的命令行工具。"
             "包括按画面变化选取的关键帧、各画面持续时间，"
-            "以及对齐的对白。无需 API 密钥，本地执行，不上传视频。"
+            "以及对齐的对白，另提供用户 HTML 查看页。可使用字幕、本地语音识别或远程 ASR。"
         ),
     },
 }
@@ -142,8 +114,8 @@ def jsonld(lang: str, canonical: str, origin: str, faq: list[tuple[str, str]],
             "applicationSubCategory": "Command Line Tool",
             "operatingSystem": "macOS, Linux, Windows",
             "softwareVersion": version,
-            "downloadUrl": PYPI,
-            "installUrl": PYPI,
+            "downloadUrl": INSTALL,
+            "installUrl": INSTALL,
             "codeRepository": REPO,
             "programmingLanguage": "Python",
             "runtimePlatform": "Python 3.11–3.14",
@@ -180,11 +152,11 @@ def sitemap(urls: dict[str, str], lastmod: str) -> str:
         f'\n    <xhtml:link rel="alternate" hreflang="{code}" href="{href}"/>'
         for code, href in urls.items()
     )
-    alts += f'\n    <xhtml:link rel="alternate" hreflang="x-default" href="{urls["en"]}"/>'
+    alts += f'\n    <xhtml:link rel="alternate" hreflang="x-default" href="{urls["zh"]}"/>'
     entries = "".join(
         f'\n  <url>\n    <loc>{href}</loc>\n    <lastmod>{lastmod}</lastmod>'
         f"\n    <changefreq>monthly</changefreq>"
-        f"\n    <priority>{'1.0' if code == 'en' else '0.9'}</priority>{alts}\n  </url>"
+        f"\n    <priority>{'1.0' if code == 'zh' else '0.9'}</priority>{alts}\n  </url>"
         for code, href in urls.items()
     )
     return (
@@ -225,16 +197,16 @@ def build(out: Path, base: str, origin: str) -> int:
 
     newest = max(
         (SITE / f).stat().st_mtime
-        for f in ("template.html", "style.css", "body.en.html", "body.zh.html", "build.py")
+        for f in ("template.html", "style.css", "body.zh.html", "build.py")
     )
     lastmod = datetime.fromtimestamp(newest, timezone.utc).date().isoformat()
 
     for lang, s in STRINGS.items():
         body = (SITE / f"body.{lang}.html").read_text("utf-8")
+        body = body.replace("{{repo}}", REPO).replace("{{install}}", INSTALL)
         parser = FaqParser()
         parser.feed(body)
 
-        other = "zh" if lang == "en" else "en"
         page = template
         for key, value in {
             "lang": lang,
@@ -242,15 +214,11 @@ def build(out: Path, base: str, origin: str) -> int:
             "description": s["description"],
             "og_image_alt": s["og_image_alt"],
             "og_locale": s["og_locale"],
-            "og_locale_alt": STRINGS[other]["og_locale"],
             "nav_label": s["nav_label"],
             "footer_note": s["footer_note"],
             "canonical": urls[lang],
-            "href_en": urls["en"],
-            "href_zh": urls["zh"],
-            "alt_href": urls[other],
-            "alt_lang": other,
-            "alt_label": s["alt_label"],
+            "repo": REPO,
+            "install": INSTALL,
             "origin": f"{origin}{base}".rstrip("/"),
             "base": base,
             "style": style,
@@ -271,6 +239,15 @@ def build(out: Path, base: str, origin: str) -> int:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(page, "utf-8")
         print(f"  {dest.relative_to(out)}  ({len(page):,} bytes, FAQ {len(parser.pairs)} 项)")
+
+    legacy = out / "zh" / "index.html"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(
+        '<!doctype html><html lang="zh"><meta charset="utf-8">'
+        '<meta http-equiv="refresh" content="0;url=../">'
+        '<title>文档已迁移</title><a href="../">打开中文文档</a></html>',
+        encoding="utf-8",
+    )
 
     # 不生成子路径 robots.txt，爬虫只读取域名根目录。站点地图通过 Search Console 或主站 robots 声明。
     (out / "sitemap.xml").write_text(sitemap(urls, lastmod), "utf-8")

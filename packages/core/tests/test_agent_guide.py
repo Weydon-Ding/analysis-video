@@ -4,8 +4,8 @@ import re
 
 import pytest
 
-from analysis_video.agent_guide import GUIDE
-from analysis_video.cli import build_parser
+from analysis_video.agent_guide import GUIDE, TOPICS, render
+from analysis_video.cli import build_parser, main
 from analysis_video.frames import (DEFAULT_ANCHOR_THRESHOLD,
                                    DEFAULT_CUT_AREA_THRESHOLD,
                                    DEFAULT_RATE_THRESHOLD)
@@ -73,6 +73,31 @@ def test_defaults_come_from_the_constants_not_from_prose():
 def test_no_placeholder_is_left_unrendered():
     leftover = re.findall(r"@[A-Z_]+@", GUIDE)
     assert not leftover, f"未替换的占位符：{leftover}"
+
+
+@pytest.mark.parametrize("topic", TOPICS)
+def test_cli_can_read_each_topic_without_loading_other_chapters(topic, capsys):
+    assert main(["agent-guide", "--topic", topic]) == 0
+    output = capsys.readouterr().out
+    assert output == render(topic)
+    assert output.strip() in GUIDE
+    assert len(output) < len(GUIDE)
+    assert not re.findall(r"@[A-Z_]+@", output)
+    if topic == "workflow":
+        assert "ANALYSIS_VIDEO_ASR_API_KEY" not in output
+        assert "--topic" in output
+
+
+def test_default_guide_remains_the_full_document(capsys):
+    assert main(["agent-guide"]) == 0
+    assert capsys.readouterr().out == GUIDE
+    assert GUIDE == "\n\n".join(render(topic).strip() for topic in TOPICS) + "\n"
+
+
+def test_invalid_topic_is_a_usage_error(capsys):
+    import json
+    assert main(["agent-guide", "--topic", "../README"]) == 2
+    assert json.loads(capsys.readouterr().out)["ok"] is False
 
 
 def test_cache_filenames_match_the_real_ones():

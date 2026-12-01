@@ -1,10 +1,11 @@
 """生成 1200×630 社交分享图，比例符合链接预览并明确展示包名。颜色共用 site/style.css，避免网页与卡片漂移。
 
-中英文页面共用英文卡片，因为 Pillow 内置 Aileron 不含中文；语言文案由 og:title/description 提供，无需额外分发字体。运行 python site/make_og_card.py 生成 docs/media/og-card.png。"""
+卡片展示文件格式与命令，中文介绍由 og:title/description 提供。运行 python site/make_og_card.py 生成 docs/media/og-card.png。"""
 from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -19,10 +20,10 @@ from demo_style import font, text, text_width  # noqa: E402
 WIDTH, HEIGHT = 1200, 630
 PAD = 84
 
-TAGLINE = "Turn video into AI-readable context."
-COMMAND = "uvx analysis-video@latest analyze lecture.mp4"
-FACTS = "No API key   /   No upload   /   No ffmpeg   /   Python 3.11-3.14   /   MIT"
-REPO = "github.com/hwanyong/analysis-video"
+TAGLINE = "Markdown / JSON / HTML"
+COMMAND = "analysis-video analyze lecture.mp4"
+FACTS = "context.md   /   report.html   /   Python 3.11+   /   MIT"
+REPO = tomllib.loads((ROOT / "packages/core/pyproject.toml").read_text("utf-8"))["project"]["urls"]["Repository"].removeprefix("https://")
 
 
 def palette() -> dict[str, tuple[int, int, int]]:

@@ -20,7 +20,7 @@ from . import clean as clean_mod
 from . import frames as frames_mod
 from . import split as split_mod
 from . import presets, report, review
-from .agent_guide import GUIDE
+from .agent_guide import GUIDE, TOPICS, render as render_guide
 from .installation import requirement
 from .errors import EXIT_DEPS, EXIT_INPUT, EXIT_OK, CliError, emit, log
 from .stt import lang, subtitles
@@ -850,7 +850,7 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_agent_guide(args) -> int:
-    sys.stdout.write(GUIDE)
+    sys.stdout.write(render_guide(args.topic))
     return EXIT_OK
 
 
@@ -1068,6 +1068,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_doctor)
 
     sp = sub.add_parser("agent-guide", help="输出 Agent 使用指南（Markdown）")
+    sp.add_argument("--topic", choices=("all", *TOPICS), default="all",
+                    help="按主题读取，默认输出完整指南")
     sp.set_defaults(func=cmd_agent_guide)
 
     sp = sub.add_parser("install-skill",

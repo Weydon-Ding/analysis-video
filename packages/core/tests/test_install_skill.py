@@ -70,7 +70,7 @@ def test_skill_points_at_agent_guide_instead_of_copying_it(tmp_path):
     text = open(path, encoding="utf-8").read()
     assert "agent-guide" in text
     # Skill 不应包含指南的完整正文片段。
-    assert "## Shared options" not in text
+    assert "## 通用参数" not in text
     # 选项目录由指南管理，Skill 不重复维护。
     for flag in ("--out", "--range", "--run", "--model", "--force"):
         assert flag not in text, f"{flag} 只应在 agent-guide 中维护"
@@ -208,7 +208,7 @@ def test_agents_file_created_when_absent(tmp_path):
     result = skill.install_agents_file(target, VERSION, GUIDE)
     assert result["action"] == "created"
     text = target.read_text(encoding="utf-8")
-    assert "## Shared options" in text, "规则文件包含完整指南"
+    assert "## 通用参数" in text, "规则文件包含完整指南"
 
 
 def test_existing_content_is_preserved_and_block_appended(tmp_path):
@@ -235,7 +235,7 @@ def test_rerunning_replaces_the_block_and_never_accumulates(tmp_path):
     assert twice.count(skill._BEGIN) == 1
     assert twice.count(skill._END) == 1
     assert "9.9.10" in twice and VERSION not in twice
-    assert twice.count("## Shared options") == once.count("## Shared options") == 1
+    assert twice.count("## 通用参数") == once.count("## 通用参数") == 1
     assert twice.startswith("\uc11c\ub450\n")
 
 
@@ -337,7 +337,7 @@ def test_damage_inside_the_block_is_repaired_not_duplicated(tmp_path):
     target = tmp_path / "AGENTS.md"
     skill.install_agents_file(target, VERSION, GUIDE)
     target.write_text(
-        target.read_text(encoding="utf-8").replace("## Shared options", "[损坏]", 1),
+        target.read_text(encoding="utf-8").replace("## 通用参数", "[损坏]", 1),
         encoding="utf-8")
 
     assert skill.install_agents_file(target, VERSION, GUIDE)["action"] == "updated"

@@ -10,11 +10,7 @@
 <!-- max-image-preview:large 允许搜索结果使用大缩略图。 -->
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 
-<!-- 各语言使用独立 URL，避免爬虫混合索引；x-default 指向未匹配语言的默认页。 -->
 <link rel="canonical" href="{{canonical}}">
-<link rel="alternate" hreflang="en" href="{{href_en}}">
-<link rel="alternate" hreflang="zh" href="{{href_zh}}">
-<link rel="alternate" hreflang="x-default" href="{{href_en}}">
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="analysis-video">
@@ -26,7 +22,6 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{{og_image_alt}}">
 <meta property="og:locale" content="{{og_locale}}">
-<meta property="og:locale:alternate" content="{{og_locale_alt}}">
 
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{title}}">
@@ -48,9 +43,8 @@
   <div class="wrap">
     <a class="brand" href="{{canonical}}">analysis-video</a>
     <nav aria-label="{{nav_label}}">
-      <a href="https://github.com/hwanyong/analysis-video" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://pypi.org/project/analysis-video/" target="_blank" rel="noopener">PyPI</a>
-      <a class="lang" href="{{alt_href}}" hreflang="{{alt_lang}}" lang="{{alt_lang}}">{{alt_label}}</a>
+      <a href="{{repo}}" target="_blank" rel="noopener">GitHub</a>
+      <a href="{{install}}" target="_blank" rel="noopener">安装文档</a>
     </nav>
   </div>
 </header>
@@ -62,10 +56,9 @@
 <footer>
   <div class="wrap">
     <div class="links">
-      <a href="https://github.com/hwanyong/analysis-video" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://pypi.org/project/analysis-video/" target="_blank" rel="noopener">PyPI — analysis-video</a>
-      <a href="https://pypi.org/project/analysis-video-gui/" target="_blank" rel="noopener">PyPI — analysis-video-gui</a>
-      <a href="https://github.com/hwanyong/analysis-video/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+      <a href="{{repo}}" target="_blank" rel="noopener">GitHub</a>
+      <a href="{{install}}" target="_blank" rel="noopener">安装文档</a>
+      <a href="{{repo}}/blob/main/LICENSE" target="_blank" rel="noopener">MIT 许可证</a>
     </div>
     <p>{{footer_note}}</p>
   </div>

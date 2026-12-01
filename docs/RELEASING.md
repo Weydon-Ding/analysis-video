@@ -1,6 +1,6 @@
 # 发布流程
 
-当前安装方式使用 Git 仓库，日常修改不要求发布新的 PyPI 包，安装命令见 [中文 README](../README.md)。本文保留维护发行包时需要的检查和发布步骤；仅阅读或修改本文不会执行发布。
+当前安装方式使用 Git 仓库，日常修改不要求发布新的 PyPI 包，安装命令见 [安装文档](INSTALLATION.md)。本文保留维护发行包时需要的检查和发布步骤；仅阅读或修改本文不会执行发布。
 
 已上传到 PyPI 的同版本文件不能原地覆盖，上传应放在全部检查之后。以下命令使用 Bash 语法，在 Windows 上使用 Bash 环境执行，不要直接粘贴到 PowerShell。
 
@@ -20,7 +20,7 @@
 ## 1. 发布前检查
 
 ```bash
-uv sync
+uv sync --all-packages --group dev
 uv run pytest "$DIR/tests"          # 要求没有失败，不固定测试数量
 ```
 

@@ -19,8 +19,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: Education",
-    # 文档与指南为英文，CLI 消息为中文，均声明。
-    "Natural Language :: English",
     "Natural Language :: Chinese (Simplified)",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",

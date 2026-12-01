@@ -45,7 +45,7 @@ description: >
 
 ## 每次开始
 
-1. 运行 `analysis-video agent-guide`，读取当前程序的完整使用指南。命令、参数、默认值、退出码和输出路径均以它为准，不凭记忆猜测。
+1. 运行 `analysis-video agent-guide --topic workflow`，读取当前程序的工作流程；按任务需要用 `--topic` 读取 commands（命令）、transcription（字幕与语音）、frames（取帧）、outputs（产物）或 troubleshooting（诊断）。参数和默认值以当前指南为准。
 2. 运行 `analysis-video status <video>`，查看视频的处理状态和下一步。尚未分析的视频也可查询；根据返回的 `next` 继续。
 
 ## 按 next 循环，直到完成
@@ -58,7 +58,7 @@ description: >
 
 必须通过 `review` 保存报告。停在 `read` 会导致下次会话找不到分析结果，需要重新读取图片。
 
-远程转录使用 whisper-asr-webservice 时，按 agent-guide 配置 whisper-asr 后端；音频会上传到指定服务。auto 保持本地选择，字幕优先和 review 流程不变。
+配置字幕或语音识别时，读取 `analysis-video agent-guide --topic transcription`。
 
 ## 图片预算
 
@@ -110,7 +110,7 @@ _MAINTENANCE_TEMPLATE = """\
 
 重新生成会更新 `SKILL.md`、`references/maintenance.md` 和 `LICENSE`。随后用同一环境运行 `analysis-video --version` 和 `analysis-video doctor` 验证。
 
-首次安装方式见[中文 README](@REPOSITORY_URL@/blob/main/README.md#从-ai-agent-使用)。
+首次安装方式见[安装文档](@REPOSITORY_URL@/blob/main/docs/INSTALLATION.md)。
 """
 
 
