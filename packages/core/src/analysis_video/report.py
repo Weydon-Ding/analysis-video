@@ -12,7 +12,7 @@ import tempfile
 
 from PIL import Image
 
-from . import budget
+from . import budget, report_chapters, report_curves, report_media, report_subtitles, report_translations
 
 
 TEMPLATE = Path(__file__).resolve().parent / "templates/analysis-report.html"
@@ -82,18 +82,42 @@ def build_data(unit: Path) -> dict:
             sections[screen]["frames"].append(i)
     start, end = metadata["window"]
     segments = []
-    for segment in metadata["transcript"]["segments"]:
+    for index, segment in enumerate(metadata["transcript"]["segments"]):
         if segment["end"] <= start or segment["start"] >= end:
             continue
-        item = {"start": segment["start"], "end": segment["end"], "text": segment["text"]}
+        item = {"start": segment["start"], "end": segment["end"], "text": segment["text"],
+                "sourceIndex": index}
         segments.append(item)
         if sections:
-            owner = max(sections, key=lambda s: max(0, min(s["end"], item["end"]) - max(s["start"], item["start"])))
+            overlap = lambda s: max(0, min(s["end"], item["end"]) - max(s["start"], item["start"]))
+            owner = max(sections, key=overlap)
+            if overlap(owner) == 0:
+                midpoint = (item["start"] + item["end"]) / 2
+                owner = min(sections, key=lambda s: max(s["start"] - midpoint,
+                                                         midpoint - s["end"], 0))
             owner["segments"].append(len(segments) - 1)
+    translations, warnings = report_translations.load(unit, metadata["transcript"]["segments"])
+    for language in translations.values():
+        language["texts"] = {str(s["sourceIndex"]): language["texts"][str(s["sourceIndex"])]
+                             for s in segments if str(s["sourceIndex"]) in language["texts"]}
+    translations = {key: value for key, value in translations.items() if value["texts"]}
+    chapters, chapter_source, chapter_warnings = report_chapters.load(
+        unit, Path(metadata["source"]["file"]), metadata["source"]["duration"], [start, end])
+    for chapter in chapters:
+        candidates = [r for r in records if r.get("status") == "accepted"
+                      and r.get("image") in images and chapter["start"] <= r["time"] < chapter["end"]]
+        chapter["image"] = candidates[0]["image"] if candidates else None
+    subtitle_tracks, subtitle_warnings = report_subtitles.load(unit, Path(metadata["source"]["file"]))
+    signal_curves, signal_warnings = report_curves.load(unit, [start, end])
     return {"title": Path(metadata["source"]["file"]).name,
+            "media": report_media.load(metadata["source"]),
+            "subtitleTracks": subtitle_tracks, "subtitleWarnings": subtitle_warnings,
+            "signalCurves": signal_curves, "signalWarnings": signal_warnings,
             "duration": metadata["source"]["duration"], "window": [start, end],
             "run": unit.name, "sections": sections, "records": records, "images": images,
             "segments": segments, "params": metadata.get("params", {}),
+            "translations": translations, "translationWarnings": warnings,
+            "chapters": chapters, "chapterSource": chapter_source, "chapterWarnings": chapter_warnings,
             "transcriptSource": metadata["transcript"].get("backend", "未知"),
             "hasDecisions": detailed.exists(), "video": "", "videoEmbedded": False}
 
@@ -141,5 +165,17 @@ def export_report(directory: Path, output: Path, *, run: str = "full",
         else:
             os.link(temporary, output)
     return {"ok": True, "path": str(output), "run": str(unit),
+            "media": data["media"],
+            "subtitle_tracks": [{k: v for k, v in track.items() if k != "vtt"}
+                                for track in data["subtitleTracks"]],
+            "subtitle_warnings": data["subtitleWarnings"],
+            "signal_curves": data["signalCurves"] is not None,
+            "signal_curve_warnings": data["signalWarnings"],
             "screens": len(data["sections"]), "frames": len(data["records"]),
+            "translations": {language: {"translated": len(value["texts"]),
+                                        "total": len(data["segments"])}
+                             for language, value in data["translations"].items()},
+            "translation_warnings": data["translationWarnings"],
+            "chapters": len(data["chapters"]), "chapter_source": data["chapterSource"],
+            "chapter_warnings": data["chapterWarnings"],
             "video_embedded": data["videoEmbedded"], "bytes": output.stat().st_size}

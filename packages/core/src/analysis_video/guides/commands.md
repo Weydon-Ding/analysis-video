@@ -11,7 +11,8 @@ analysis-video analyze <video> [--out DIR]
     [--asr-url URL] [--asr-timeout SECONDS]
     [--range A-B ...] [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
-    [--sharpness-threshold F] [--video-type TYPE]
+    [--sharpness-threshold F] [--dedup-threshold PERCENT]
+    [--dedup-window FRAMES] [--video-type TYPE]
     [--until split|transcribe|frames]
 ```
 
@@ -44,7 +45,8 @@ analysis-video transcribe <video> [--out DIR] [--transcript PATH]
 ```text
 analysis-video frames <video> [--out DIR] [--range A-B ...]
     [--anchor-threshold F] [--rate-threshold F] [--cut-area-threshold F]
-    [--read-long-edge PIXELS] [--sharpness-threshold F] [--video-type TYPE]
+    [--read-long-edge PIXELS] [--sharpness-threshold F]
+    [--dedup-threshold PERCENT] [--dedup-window FRAMES] [--video-type TYPE]
 ```
 
 要求 transcribe 已完成。重建目标单元，复用检测信号缓存；`requested/` 中的手动补帧保留，重新计算它们与对白的对应关系。自动生成 HTML。review 文件位于单元目录之外，不会被删除，是否过期由材料指纹决定。
@@ -69,6 +71,14 @@ analysis-video report <video> [--out DIR] [--run NAME]
 ```
 
 从现有材料重新导出，不重新解析。默认刷新单元内的 `report.html`；`-o` / `--output` 另存文件，覆盖已有另存文件需 `--force`。`--embed-video` 将原视频内嵌，`--title` 自定义标题。
+
+右侧支持章节／画面切换，优先读取原视频内嵌章节，其次读取分析目录的 chapters.json；无章节时只显示画面。章节格式与返回字段见 outputs。
+
+点击播放器下方「字幕」切换或关闭内嵌文字字幕，默认关闭；图片字幕跳过。字幕随 HTML 内嵌，轨道与读取提示分别返回 subtitle_tracks、subtitle_warnings。
+
+「曲线分析」显示保留帧与全部候选的取帧密度，并在缓存可用时显示相对锚帧差异、相邻帧变化率和显著变化面积。阈值、转场和取帧位置随图展示，点击曲线可定位视频，不重新分析。
+
+播放器滚出视口后自动固定在右下角；返回按钮滚回原位置，关闭按钮暂停并收起小窗。
 
 截图默认内嵌，视频默认引用原文件；分享独立文件时可内嵌视频，但文件会显著增大。原图清理后优先使用 `read/` 副本，缺失的淘汰原图只保留记录与原因。自动生成失败会保留解析材料并返回 `report_error`，按 `next` 重试即可。
 
@@ -115,7 +125,7 @@ analysis-video doctor
 analysis-video agent-guide [--topic TOPIC]
 ```
 
-输出 Markdown，默认 `all`。`--topic` 可选 `workflow`、`commands`、`transcription`、`frames`、`outputs`、`troubleshooting`、`all`。参数默认值随程序常量生成，优先以安装版本的输出为准。
+输出 Markdown，默认 `all`。`--topic` 可选 `workflow`、`commands`、`transcription`、`translations`、`frames`、`outputs`、`troubleshooting`、`all`。参数默认值随程序常量生成，优先以安装版本的输出为准。
 
 ### install-skill — 生成 Agent 入口
 

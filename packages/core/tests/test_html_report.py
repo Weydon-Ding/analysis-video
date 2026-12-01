@@ -2,12 +2,14 @@ import json
 from pathlib import Path
 import re
 
+import numpy as np
 from PIL import Image
 import pytest
 
 
 from analysis_video import report as module
 from analysis_video import cli, manifest, runs, clean, review
+from analysis_video import report_translations
 
 
 @pytest.fixture
@@ -36,6 +38,177 @@ def payload(path):
     document = path.read_text(encoding="utf-8")
     match = re.search(r'<script type="application/json" id="report-data">(.*?)</script>', document, re.S)
     return json.loads(match[1])
+
+
+def write_translation(root, unit, texts=None):
+    source = module.read_json(unit / "metadata.json")["transcript"]["segments"]
+    data = {"schema": "video-translation@1", "language": "en",
+            "source_sha256": report_translations.source_digest(source), "segments": [
+                {"id": i, "start": s["start"], "end": s["end"], "source": s["text"],
+                 "text": (texts or ["The explanation begins.", "Keep the speech without images."])[i]}
+                for i, s in enumerate(source)]}
+    path = root / "translations/en.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path, data
+
+
+def test_translations_are_loaded_without_changing_source_or_review(analysis):
+    root, unit = analysis
+    path, _ = write_translation(root, unit)
+    before = (unit / "metadata.json").read_bytes()
+    result = cli._refresh_report(unit)
+    data = payload(Path(result["report"]))
+    assert data["segments"][0]["text"] == "开始讲解"
+    assert data["translations"]["en"]["texts"]["0"] == "The explanation begins."
+    assert not data["translationWarnings"]
+    assert (unit / "metadata.json").read_bytes() == before
+    assert not (root / "reviews").exists()
+    clean.clean(root, "images")
+    assert path.exists()
+
+
+def test_translation_indices_survive_range_filtering_and_partial_translation(analysis):
+    root, unit = analysis
+    write_translation(root, unit, ["", "Keep the speech."])
+    meta = module.read_json(unit / "metadata.json")
+    meta["window"] = [2, 4]
+    manifest.save_metadata(unit, meta)
+    data = module.build_data(unit)
+    assert len(data["segments"]) == 1
+    assert data["segments"][0]["sourceIndex"] == 1
+    assert data["translations"]["en"]["texts"] == {"1": "Keep the speech."}
+
+
+@pytest.mark.parametrize("bad", ["stale", "id", "duplicate", "source", "time", "text", "schema", "json"])
+def test_invalid_translations_do_not_block_html(analysis, bad):
+    root, unit = analysis
+    path, data = write_translation(root, unit)
+    if bad == "stale":
+        meta = module.read_json(unit / "metadata.json")
+        meta["transcript"]["segments"][0]["text"] = "新的讲解"
+        manifest.save_metadata(unit, meta)
+    elif bad == "duplicate":
+        data["segments"].append(data["segments"][0])
+    elif bad == "schema":
+        data["schema"] = "unknown"
+    elif bad != "json":
+        data["segments"][0][{"time": "start"}.get(bad, bad)] = {
+            "id": True, "source": "改动原文", "time": 999, "text": None}[bad]
+    path.write_text("{" if bad == "json" else json.dumps(data), encoding="utf-8")
+    result = cli._refresh_report(unit)
+    loaded = payload(Path(result["report"]))
+    assert loaded["translations"] == {}
+    assert loaded["translationWarnings"]
+
+
+def test_translated_html_is_text_and_roundtrips(analysis, tmp_path):
+    root, unit = analysis
+    text = '</script><script>alert("translation")</script>'
+    write_translation(root, unit, [text, ""])
+    target = tmp_path / "translated.html"
+    module.export_report(root, target)
+    assert payload(target)["translations"]["en"]["texts"] == {"0": text}
+    assert '<script>alert("translation")' not in target.read_text(encoding="utf-8")
+
+
+def test_report_receipt_exposes_translation_coverage(analysis, tmp_path):
+    root, unit = analysis
+    write_translation(root, unit, ["First.", ""])
+    result = module.export_report(root, tmp_path / "report.html")
+    assert result["translations"] == {"en": {"translated": 1, "total": 2}}
+    assert result["translation_warnings"] == []
+
+
+def test_report_media_preserves_saved_data_when_source_is_missing(analysis, tmp_path):
+    root, unit = analysis
+    before = (unit / "metadata.json").read_bytes()
+    target = tmp_path / "report.html"
+    result = module.export_report(root, target)
+    assert result["media"] == {"filename": "missing.mp4", "duration": 4}
+    assert payload(target)["media"] == result["media"]
+    assert (unit / "metadata.json").read_bytes() == before
+
+
+def test_report_embeds_existing_signal_curves_without_reanalysis(analysis, tmp_path):
+    root, unit = analysis
+    times = np.linspace(0, 4, 9)
+    np.savez_compressed(root / "detect_signals.npz", schema="signals/2", fps=2,
+        time_series=times, anchor_series=times / 10, rate_series=times / 20,
+        area_series=times / 40, anchor_resets=np.asarray([2, 6]),
+        row_change_freq=np.zeros(36), band=[0, 1])
+    details = module.read_json(unit / "frames.json")
+    details.update(params={"anchor_threshold": .02, "rate_threshold": .0015,
+                           "cut_area_threshold": .002}, events=[])
+    (unit / "frames.json").write_text(json.dumps(details), encoding="utf-8")
+    before = (root / "detect_signals.npz").read_bytes()
+    target = tmp_path / "report.html"
+    result = module.export_report(root, target)
+    data = payload(target)
+    assert result["signal_curves"] is True and result["signal_curve_warnings"] == []
+    assert data["signalCurves"]["times"] == list(times)
+    assert data["signalCurves"]["thresholds"]["anchor"] == .02
+    assert (root / "detect_signals.npz").read_bytes() == before
+
+
+def test_file_metadata_is_rendered_as_text(analysis, tmp_path, monkeypatch):
+    root, _ = analysis
+    name = '</script><script>alert("file")</script>'
+    monkeypatch.setattr(module.report_media, "load", lambda source: {"filename": name})
+    target = tmp_path / "report.html"
+    module.export_report(root, target)
+    assert payload(target)["media"]["filename"] == name
+    assert '<script>alert("file")' not in target.read_text(encoding="utf-8")
+
+
+def test_player_adapts_to_portrait_video(analysis, tmp_path, monkeypatch):
+    root, _ = analysis
+    monkeypatch.setattr(module.report_media, "load",
+                        lambda source: {"width": 720, "height": 1280})
+    target = tmp_path / "portrait.html"
+    module.export_report(root, target)
+    document = target.read_text(encoding="utf-8")
+    assert payload(target)["media"] == {"width": 720, "height": 1280}
+    assert ".video-shell{position:relative;aspect-ratio:16/9" in document
+    assert ".video-area.mini-player{" in document
+    assert "syncVideoShape(D.media?.width,D.media?.height)" in document
+    assert "syncVideoShape(player.videoWidth,player.videoHeight)" in document
+    assert "new ResizeObserver(fitVideo).observe($('video-area'))" in document
+
+
+def test_player_subtitles_are_embedded_without_touching_transcript(analysis, tmp_path):
+    root, unit = analysis
+    (root / "subs").mkdir()
+    (root / "subs/track2.srt").write_text(
+        '1\n00:00:02,125 --> 00:00:03,500\n</script><script>alert("sub")</script>\n', encoding="utf-8")
+    (root / "state.json").write_text(json.dumps({"stages": {"split": {"outputs": {
+        "subtitles": [{"track": 2, "language": "eng", "title": "English"}]}}}}), encoding="utf-8")
+    before = (unit / "metadata.json").read_bytes()
+    target = tmp_path / "report.html"
+    result = module.export_report(root, target)
+    assert result["subtitle_tracks"] == [{"id": 2, "label": "English · 轨道 2", "language": "eng"}]
+    assert result["subtitle_warnings"] == []
+    track = payload(target)["subtitleTracks"][0]
+    assert "00:00:02.125 --> 00:00:03.500" in track["vtt"]
+    assert '<script>alert("sub")' not in target.read_text(encoding="utf-8")
+    assert (unit / "metadata.json").read_bytes() == before
+    assert not (root / "reviews").exists()
+
+
+def test_report_chapters_choose_only_images_inside_chapter(analysis, tmp_path):
+    root, unit = analysis
+    title = '</script><script>alert("chapter")</script>'
+    (root / "chapters.json").write_text(json.dumps({"version": 1, "duration": 4, "chapters": [
+        {"start": 0, "end": 2, "title": title}, {"start": 2, "end": 4, "title": "无保留截图"}]}), encoding="utf-8")
+    data = module.build_data(unit)
+    assert data["chapterSource"] == "sidecar"
+    assert data["chapters"][0]["image"] == "frames/a.jpg"
+    assert data["chapters"][1]["image"] is None
+    output = tmp_path / "chapter.html"
+    result = module.export_report(root, output)
+    assert result["chapters"] == 2 and result["chapter_source"] == "sidecar"
+    assert payload(output)["chapters"][0]["title"] == title
+    assert '<script>alert("chapter")' not in output.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("body", [None, "无有效头部的稿件"])
@@ -68,6 +241,17 @@ def test_report_preserves_all_evidence_without_duplicate_speech(analysis, tmp_pa
     assert all(value.startswith("data:image/jpeg;base64,") for value in data["images"].values())
     with pytest.raises(ValueError, match="已存在"):
         module.export_report(root, target)
+
+
+def test_speech_between_visual_ranges_uses_nearest_screen(analysis):
+    _, unit = analysis
+    meta = module.read_json(unit / "metadata.json")
+    meta["screens"] = [[0, .2], [2, 3], [3.8, 4]]
+    meta["transcript"]["segments"] = [{"start": 1.1, "end": 1.4, "text": "靠近第二个画面"},
+                                         {"start": 3.2, "end": 3.4, "text": "仍靠近第二个画面"}]
+    (unit / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    data = module.build_data(unit)
+    assert [s["segments"] for s in data["sections"]] == [[], [0, 1], []]
 
 
 def test_script_like_text_is_inert_and_roundtrips(analysis, tmp_path):

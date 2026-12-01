@@ -26,7 +26,7 @@ analysis-video agent-guide --topic transcription
 analysis-video agent-guide --topic commands
 ```
 
-省略 `--topic` 输出完整指南。其余主题为 `frames`、`outputs`、`troubleshooting`。字幕、本地识别和远程 ASR 的详细配置统一放在 `transcription`，参数默认值由代码常量填入。
+省略 `--topic` 输出完整指南。其余主题为 `translations`、`frames`、`outputs`、`troubleshooting`。字幕、本地识别和远程 ASR 的详细配置统一放在 `transcription`，参数默认值由代码常量填入。
 
 - [项目介绍](https://github.com/Weydon-Ding/analysis-video/blob/main/README.md)
 - [在线阅读指南源码](https://github.com/Weydon-Ding/analysis-video/blob/main/packages/core/src/analysis_video/guides/workflow.md)

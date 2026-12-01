@@ -7,6 +7,7 @@
 | 按步骤解析视频 | [工作流程](../packages/core/src/analysis_video/guides/workflow.md) |
 | 查命令和参数 | [命令参考](../packages/core/src/analysis_video/guides/commands.md) |
 | 配置字幕、本地 Whisper 或远程 ASR | [转录参考](../packages/core/src/analysis_video/guides/transcription.md) |
+| 在 HTML 中显示独立译文 | [翻译参考](../packages/core/src/analysis_video/guides/translations.md) |
 | 调整取帧、预设、清晰度或图片预算 | [画面参考](../packages/core/src/analysis_video/guides/frames.md) |
 | 查产物布局、review、返回值和清理 | [输出参考](../packages/core/src/analysis_video/guides/outputs.md) |
 | 排查环境与运行故障 | [诊断参考](../packages/core/src/analysis_video/guides/troubleshooting.md) |

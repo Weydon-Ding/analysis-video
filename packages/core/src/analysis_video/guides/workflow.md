@@ -9,6 +9,7 @@
 | `workflow` | 本节：输入要求、工作循环和阅读方法 |
 | `commands` | 命令、调用形式和通用参数 |
 | `transcription` | 字幕选择、本地识别、远程 ASR 与转录缓存 |
+| `translations` | 独立译文格式、HTML 双语展示与过期检查 |
 | `frames` | 画面检测、预设、清晰度和图片预算 |
 | `outputs` | 文件布局、JSON 约定、review 和清理 |
 | `troubleshooting` | 环境诊断、退出码和恢复方法 |

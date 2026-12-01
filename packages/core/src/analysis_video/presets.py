@@ -1,4 +1,4 @@
-"""视频类型预设：只组合现有参数，不改变检测器或自动识别类型。"""
+"""视频类型预设：组合现有参数和事件源，不改变检测器或自动识别类型。"""
 from . import budget, frames
 
 
@@ -14,6 +14,10 @@ PRESETS = {
     "talking_head": {
         "description": "口播为主：提高变化面积阈值，尝试减少截图",
         "overrides": {"cut_area_threshold": frames.RECOMMENDED_CUT_AREA_THRESHOLD},
+    },
+    "dynamic_person": {
+        "description": "动态人物、舞蹈：由 AdaptiveDetector 检测的画面切换触发截图，rate 只用于在附近寻找稳定画面",
+        "overrides": {"event_sources": ("adaptive",)},
     },
 }
 
@@ -34,9 +38,12 @@ def resolve(video_type: str | None, overrides: dict) -> dict:
 
 
 def guide_table() -> str:
-    rows = ["| 类型 | 用途 | 变化面积阈值 | 阅读长边 |", "|---|---|---|---|"]
+    rows = ["| 类型 | 用途 | 事件源 | 变化面积阈值 | 阅读长边 |",
+            "|---|---|---|---|---|"]
     for name, preset in PRESETS.items():
         params = resolve(name, {})
+        sources = params.get("event_sources", frames.DEFAULT_EVENT_SOURCES)
         rows.append(f"| `{name}` | {preset['description']} | "
-                    f"{params['cut_area_threshold']} | {params['read_long_edge']} |")
+                    f"{', '.join(sources)} | {params['cut_area_threshold']} | "
+                    f"{params['read_long_edge']} |")
     return "\n".join(rows)

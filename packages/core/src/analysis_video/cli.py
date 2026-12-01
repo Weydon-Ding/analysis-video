@@ -950,6 +950,13 @@ def _nonnegative_finite(value: str) -> float:
     return number
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("必须是正整数")
+    return number
+
+
 def _add_thresholds(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--video-type", choices=tuple(presets.PRESETS), default=None,
                     help="视频类型预设；未指定时沿用默认参数，不自动分类。"
@@ -968,6 +975,12 @@ def _add_thresholds(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--sharpness-threshold", type=_nonnegative_finite, default=None,
                     metavar="数值", help="可选拉普拉斯方差检查：默认关闭；0 仅记录分数，"
                     "正数淘汰低于阈值的帧并保留到 rejected。可能误删简洁图解")
+    sp.add_argument("--dedup-threshold", type=_nonnegative_finite, default=None,
+                    metavar="百分比", help="可选滑动窗口去重：与最近保留帧相比，明显变化网格"
+                    "不超过此百分比时淘汰。默认关闭，可从 8 开始试")
+    sp.add_argument("--dedup-window", type=_positive_int, default=None,
+                    metavar="帧数", help=f"滑动窗口比较最近多少张保留帧"
+                    f"（默认 {frames_mod.DEFAULT_DEDUP_WINDOW}）")
 
 
 def _thresholds(args) -> dict:
@@ -975,6 +988,8 @@ def _thresholds(args) -> dict:
     out = {dest: getattr(args, dest) for _f, dest, _d, _h in THRESHOLDS}
     out["read_long_edge"] = args.read_long_edge
     out["sharpness_threshold"] = args.sharpness_threshold
+    out["dedup_threshold"] = args.dedup_threshold
+    out["dedup_window"] = args.dedup_window
     return presets.resolve(args.video_type, out)
 
 

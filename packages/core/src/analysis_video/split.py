@@ -85,21 +85,23 @@ def _copy_video(src: Path, dst: Path) -> None:
 def extract_subtitles(video_path: Path, out_dir: Path) -> list[dict]:
     """枚举所有字幕轨，仅提取可用轨道。
 
-每项含 track 容器流索引、codec、language（und 归一为 None）、title、default、forced、hearing_impaired、path（SRT 绝对路径或 None）、format、n_cues、skipped（中文原因或 None）及 notes（中文提取备注）。
+每项含 track 容器流索引、codec、language（und 归一为 None）、title、default、forced、hearing_impaired、path（SRT 绝对路径或 None）、format、n_cues、skipped（中文原因或 None）、notes（中文提取备注）及 timeline_start（容器起点秒数，供播放器对齐）。
 
 布尔标记表示容器声明的事实，notes 记录提取事件；不能用重复文字代替事实字段。未提取轨道也必须保留原因，便于解释为何回退 Whisper。所有值须可 JSON 序列化。"""
     with av.open(str(video_path)) as probe:
         entries = [_describe_track(s) for s in probe.streams.subtitles]
+        for entry in entries:
+            entry["timeline_start"] = (probe.start_time or 0) / av.time_base
     for entry in entries:
         if entry["skipped"] is None:
             _extract_track(video_path, out_dir, entry)
     return entries
 
 
-def _describe_track(stream) -> dict:
+def _describe_track(stream, *, allow_forced: bool = False) -> dict:
     """解码前按元数据描述轨道并筛选。
 
-按 FFmpeg 的 text_sub 属性识别文本字幕，不硬编码编解码器列表；位图字幕需要 OCR，不在本工具范围。forced 仅覆盖部分对白，应拒绝，后续覆盖率检查继续兜底。SDH 仍包含完整对白，只标记，不因此丢弃。"""
+按 FFmpeg 的 text_sub 属性识别文本字幕，不硬编码编解码器列表；位图字幕需要 OCR，不在本工具范围。forced 默认拒绝作为完整转录，播放器可用 allow_forced 保留；SDH 只标记，不丢弃。"""
     disposition = int(stream.disposition or 0)
     meta = dict(stream.metadata or {})
     language = meta.get("language") or None
@@ -128,7 +130,7 @@ def _describe_track(stream) -> dict:
                             "（当前环境的 FFmpeg 不包含对应解码器）")
     elif not is_text:
         entry["skipped"] = f"位图字幕（{entry['codec']}）— 属于图片，无法直接作为转录"
-    elif entry["forced"]:
+    elif entry["forced"] and not allow_forced:
         entry["skipped"] = "强制字幕（forced）— 仅包含部分时间段的对白"
     return entry
 

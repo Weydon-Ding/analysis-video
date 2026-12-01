@@ -153,12 +153,39 @@ def test_optional_sharpness_preserves_evidence(stub_pipeline, monkeypatch, tmp_p
     assert result["params"]["sharpness_threshold"] == threshold
 
 
+def test_optional_sliding_dedup_preserves_rejected_frames(stub_pipeline, tmp_path):
+    out = tmp_path / "dedup.analysis"
+    result = frames_mod.build_frames(tmp_path / "v.mkv", out,
+                                     dedup_threshold=8, dedup_window=4)
+    accepted = [c for c in result["records"] if c["status"] == "accepted"]
+    rejected = [c for c in result["records"] if c["status"] == "rejected"]
+    assert len(accepted) == 1 and len(rejected) == 2
+    assert result["images"]["count"] == 1
+    assert result["params"]["dedup_threshold"] == 8
+    assert result["params"]["dedup_window"] == 4
+    assert all(c["duplicate_distance"] == 0 for c in rejected)
+    assert all(c["reject_reason"] == "duplicate(<=8%)" for c in rejected)
+    assert all((out / c["image"]).is_file() for c in rejected)
+    assert len(list((out / "read").glob("*.jpg"))) == 1
+
+
 @pytest.mark.parametrize("command", ["frames", "analyze"])
 def test_cli_sharpness_option(command):
     from analysis_video import cli
 
     args = cli.build_parser().parse_args([command, "v.mkv", "--sharpness-threshold", "100"])
     assert cli._thresholds(args)["sharpness_threshold"] == 100.0
+
+
+@pytest.mark.parametrize("command", ["frames", "analyze"])
+def test_cli_dedup_options(command):
+    from analysis_video import cli
+
+    args = cli.build_parser().parse_args(
+        [command, "v.mkv", "--dedup-threshold", "8", "--dedup-window", "6"])
+    params = cli._thresholds(args)
+    assert params["dedup_threshold"] == 8.0
+    assert params["dedup_window"] == 6
 
 
 @pytest.mark.parametrize("value", ["-1", "nan", "inf"])
@@ -256,13 +283,14 @@ def test_cli_thresholds_reach_build_frames(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("command", ["analyze", "frames"])
-@pytest.mark.parametrize("video_type,cut,width", [
-    (None, 0.002, 768),
-    ("lecture_slides", 0.002, 768),
-    ("screen_recording", 0.002, 1280),
-    ("talking_head", 0.01, 768),
+@pytest.mark.parametrize("video_type,cut,width,event_sources", [
+    (None, 0.002, 768, None),
+    ("lecture_slides", 0.002, 768, None),
+    ("screen_recording", 0.002, 1280, None),
+    ("talking_head", 0.01, 768, None),
+    ("dynamic_person", 0.002, 768, ("adaptive",)),
 ])
-def test_video_presets(command, video_type, cut, width):
+def test_video_presets(command, video_type, cut, width, event_sources):
     from analysis_video import cli
 
     argv = [command, "v.mkv"]
@@ -274,6 +302,7 @@ def test_video_presets(command, video_type, cut, width):
     assert params["anchor_threshold"] == frames_mod.DEFAULT_ANCHOR_THRESHOLD
     assert params["rate_threshold"] == frames_mod.DEFAULT_RATE_THRESHOLD
     assert params.get("video_type") == video_type
+    assert params.get("event_sources") == event_sources
     assert "sharpness_threshold" not in params
 
 

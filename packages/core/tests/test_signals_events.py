@@ -89,6 +89,19 @@ def test_three_signals_are_complementary():
     assert [e["index"] for e in ev] == [5, 30, 55]
 
 
+def test_event_sources_can_rely_only_on_adaptive_cuts():
+    n = 70
+    area = [0.0] * n; area[5] = 0.10
+    anchor = [0.0] * n; anchor[30] = 0.05
+    rate = [0.0] * n; rate[55] = 0.05
+    ev = events.find(_measured(rate, area, anchor), anchor_threshold=0.02,
+                     rate_threshold=0.0015, cut_area_threshold=0.02,
+                     extra_times=[1.0], event_sources=("adaptive",))
+    assert len(ev) == 1
+    assert ev[0]["signals"] == ["adaptive"]
+    assert ev[0]["index"] == 30
+
+
 def test_nearby_peaks_merge_into_one_event():
     """一次转场在三种信号上错开数帧的峰值应合并。"""
     n = 30

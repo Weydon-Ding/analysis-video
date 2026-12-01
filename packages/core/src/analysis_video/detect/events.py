@@ -11,6 +11,7 @@ RATE_PEAK_MULTIPLE = 8.0
 MERGE_WINDOW = 0.5
 # 寻找截图位置的最大时间范围，避免持续动画使搜索越过当前画面。
 SETTLE_LIMIT = 1.0
+EVENT_SOURCES = ("adaptive", "anchor", "cut", "rate")
 
 
 def _peaks(series: np.ndarray, height: float) -> np.ndarray:
@@ -27,23 +28,35 @@ def _peaks(series: np.ndarray, height: float) -> np.ndarray:
 
 def find(measured: dict, *, anchor_threshold: float, rate_threshold: float,
          cut_area_threshold: float, extra_times=None,
+         event_sources=None,
          merge_window: float = MERGE_WINDOW,
          settle_limit: float = SETTLE_LIMIT) -> list[dict]:
     """返回事件列表，每项含时间、触发信号及事件前后两个截图位置。"""
+    enabled = set(EVENT_SOURCES if event_sources is None else event_sources)
+    unknown = enabled.difference(EVENT_SOURCES)
+    if unknown:
+        raise ValueError(f"未知事件源：{', '.join(sorted(unknown))}")
+    if not enabled:
+        raise ValueError("event_sources 不能为空")
+
     ts = np.asarray(measured["time_series"], dtype=float)
     if len(ts) == 0:
         return []
     rate = np.asarray(measured["rate_series"], dtype=float)
 
     tagged: list[tuple[int, str]] = []
-    tagged += [(int(i), "cut") for i in _peaks(measured["area_series"],
-                                               cut_area_threshold)]
-    tagged += [(int(i), "anchor") for i in _peaks(measured["anchor_series"],
-                                                  anchor_threshold)]
-    tagged += [(int(i), "rate") for i in _peaks(rate,
-                                                rate_threshold * RATE_PEAK_MULTIPLE)]
-    for t in (extra_times or []):
-        tagged.append((int(np.searchsorted(ts, float(t))), "adaptive"))
+    if "cut" in enabled:
+        tagged += [(int(i), "cut") for i in _peaks(measured["area_series"],
+                                                   cut_area_threshold)]
+    if "anchor" in enabled:
+        tagged += [(int(i), "anchor") for i in _peaks(measured["anchor_series"],
+                                                      anchor_threshold)]
+    if "rate" in enabled:
+        tagged += [(int(i), "rate") for i in _peaks(
+            rate, rate_threshold * RATE_PEAK_MULTIPLE)]
+    if "adaptive" in enabled:
+        for t in (extra_times or []):
+            tagged.append((int(np.searchsorted(ts, float(t))), "adaptive"))
     tagged = [(i, s) for i, s in tagged if 0 <= i < len(ts)]
     if not tagged:
         return []

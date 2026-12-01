@@ -24,6 +24,10 @@ SIGNALS_SCHEMA = "signals/2"
 DEFAULT_ANCHOR_THRESHOLD = 0.02
 DEFAULT_RATE_THRESHOLD = 0.0015
 DEFAULT_CUT_AREA_THRESHOLD = 0.002
+DEFAULT_EVENT_SOURCES = events_mod.EVENT_SOURCES
+DEFAULT_DEDUP_WINDOW = 4
+DEDUP_SIGNATURE_SIZE = 16
+DEDUP_PIXEL_TOLERANCE = 25
 
 # 图片预算不足时优先提高的建议值，不改变默认行为。SKILL 与 agent-guide 共用此常量。
 # 6 部视频、13 组阈值共 78 次实测：cut-area 从 0.002 提至 0.010，图片减少 17~43%，视觉回收率 95.2~100%；anchor 从 0.02 提至 0.08，仅减少 1~15%，回收率可降至 83%；提高 rate 反而可能增加图片，因为它也决定画面稳定时机。联合调高并不优于只调 cut-area。
@@ -50,6 +54,20 @@ def _gray_for_compare(img_path: Path, w: int = 400, h: int = 225) -> np.ndarray:
     # 使用 float32，防止 uint8 相减溢出导致差异计算错误。
     return np.asarray(Image.open(img_path).convert("L").resize((w, h)),
                       dtype=np.float32)
+
+
+def _dedup_signature(img_path: Path) -> np.ndarray:
+    """缩小为 RGB 网格，供可选滑动窗口去重使用。"""
+    with Image.open(img_path) as image:
+        resized = image.convert("RGB").resize(
+            (DEDUP_SIGNATURE_SIZE, DEDUP_SIGNATURE_SIZE), Image.Resampling.BOX)
+        return np.asarray(resized, dtype=np.int16)
+
+
+def _dedup_difference(a: np.ndarray, b: np.ndarray) -> float:
+    """返回有明显 RGB 变化的网格比例，取值为 0~100。"""
+    changed = np.max(np.abs(a - b), axis=2) > DEDUP_PIXEL_TOLERANCE
+    return float(np.mean(changed) * 100.0)
 
 
 def _pair_changed(video_path: Path, t_pre: float, t_trigger: float,
@@ -135,16 +153,24 @@ def build_frames(video_path: Path, out_dir: Path, *,
                  anchor_threshold: float = DEFAULT_ANCHOR_THRESHOLD,
                  rate_threshold: float = DEFAULT_RATE_THRESHOLD,
                  cut_area_threshold: float = DEFAULT_CUT_AREA_THRESHOLD,
+                 event_sources: tuple[str, ...] = DEFAULT_EVENT_SOURCES,
                  read_long_edge: int = budget.READ_LONG_EDGE,
                  blank_area_threshold: float = 0.001,
                  pair_dup_threshold: float = 0.93,
-                 sharpness_threshold: float | None = None) -> dict:
+                 sharpness_threshold: float | None = None,
+                 dedup_threshold: float | None = None,
+                 dedup_window: int = DEFAULT_DEDUP_WINDOW) -> dict:
     """out_dir 是分析单位目录，cache_dir 存放检测缓存。
 
 全视频仅检测一次，各分析单位按自己的 window 过滤。分段重复检测会浪费解码；单独裁剪解码还会打乱信号测量与 AdaptiveDetector 共用的帧编号空间，曾造成 397 秒偏差。"""
     if sharpness_threshold is not None and (
             not math.isfinite(sharpness_threshold) or sharpness_threshold < 0):
         raise ValueError("sharpness_threshold 必须是非负有限数值")
+    if dedup_threshold is not None and (
+            not math.isfinite(dedup_threshold) or dedup_threshold < 0):
+        raise ValueError("dedup_threshold 必须是非负有限数值")
+    if type(dedup_window) is not int or dedup_window <= 0:
+        raise ValueError("dedup_window 必须是正整数")
     cache_dir = cache_dir if cache_dir is not None else out_dir
     frames_dir = out_dir / "frames"
     rejected_dir = frames_dir / "rejected"
@@ -161,17 +187,20 @@ def build_frames(video_path: Path, out_dir: Path, *,
     time_series = measured["time_series"]
     band = measured["band"]
 
-    # 第一阶段确定事件时间：三种信号峰值与 AdaptiveDetector 候选取并集。
+    # 第一阶段确定事件时间：默认合并三种信号峰值与 AdaptiveDetector 候选；
+    # 视频类型预设可以只启用适合该类画面的事件源。
     adaptive_times = [e["detected_at"] for e in
                       _cached_adaptive(video_path, cache_dir, duration, time_series)]
     found = events_mod.find(
         measured, anchor_threshold=anchor_threshold, rate_threshold=rate_threshold,
-        cut_area_threshold=cut_area_threshold, extra_times=adaptive_times)
+        cut_area_threshold=cut_area_threshold, extra_times=adaptive_times,
+        event_sources=event_sources)
     by_signal: dict[str, int] = {}
     for e in found:
         for sig in e["signals"]:
             by_signal[sig] = by_signal.get(sig, 0) + 1
-    log(f"[frames] 共 {len(found)} 个事件 — 各信号统计：" +
+    log(f"[frames] 事件源：{', '.join(event_sources)}；共 {len(found)} 个事件"
+        " — 各信号统计：" +
         " ".join(f"{k} {v}" for k, v in sorted(by_signal.items())))
 
     def new_candidate(time: float, detected_at: float, source: str) -> dict:
@@ -208,6 +237,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
     log(f"[frames] 正在提取并筛选 {len(candidates)} 个候选帧...")
     records: list[dict] = []
     accepted: list[dict] = []
+    recent_signatures: list[np.ndarray] = []
     read_sizes: list[tuple[int, int]] = []
 
     def gate(c: dict, img: Path) -> None:
@@ -236,6 +266,15 @@ def build_frames(video_path: Path, out_dir: Path, *,
                 reject_reason = f"sharpness(<{sharpness_threshold})"
         if area <= blank_area_threshold:
             reject_reason = f"blank(<={blank_area_threshold})"
+        signature = None
+        if reject_reason is None and dedup_threshold is not None:
+            signature = _dedup_signature(img)
+            distance = min((_dedup_difference(signature, previous)
+                            for previous in recent_signatures), default=None)
+            if distance is not None:
+                c["duplicate_distance"] = round(distance, 3)
+                if distance <= dedup_threshold:
+                    reject_reason = f"duplicate(<={dedup_threshold}%)"
         if reject_reason is not None:
             rejected_dir.mkdir(parents=True, exist_ok=True)
             dst = rejected_dir / img.name
@@ -246,6 +285,9 @@ def build_frames(video_path: Path, out_dir: Path, *,
             records.append(c)
             return
         c["status"] = "accepted"
+        if signature is not None:
+            recent_signatures.append(signature)
+            del recent_signatures[:-dedup_window]
         read_sizes.append(size)
         accepted.append(c)
         records.append(c)
@@ -267,10 +309,13 @@ def build_frames(video_path: Path, out_dir: Path, *,
         "params": {
             "anchor_threshold": anchor_threshold, "rate_threshold": rate_threshold,
             "cut_area_threshold": cut_area_threshold,
+            "event_sources": list(event_sources),
             "read_long_edge": read_long_edge,
             "blank_area_threshold": blank_area_threshold,
             "pair_dup_threshold": pair_dup_threshold,
             "sharpness_threshold": sharpness_threshold,
+            "dedup_threshold": dedup_threshold,
+            "dedup_window": dedup_window,
             "body_band": [round(band[0], 3), round(band[1], 3)],
         },
     }

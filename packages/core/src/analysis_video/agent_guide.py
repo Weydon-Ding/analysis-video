@@ -11,7 +11,7 @@ from .stt.backend_asr import DEFAULT_TIMEOUT as ASR_TIMEOUT
 from .stt.base import DEFAULT_MODEL, MODEL_SIZES
 from .stt.subtitles import MAX_ROLLUP, MIN_COVERAGE, MIN_CUES
 
-TOPICS = ("workflow", "commands", "transcription",
+TOPICS = ("workflow", "commands", "transcription", "translations",
           "frames", "outputs", "troubleshooting")
 
 _VALUES = {
