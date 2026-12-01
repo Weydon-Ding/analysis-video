@@ -32,7 +32,7 @@ uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.g
 # → lecture.mp4.analysis/runs/full/context.md
 ```
 
-**No API key. No upload.** Decoding, screen-change detection, and transcription all run on
+**Local mode needs no API key or upload.** Decoding, screen-change detection, and local transcription run on
 your machine. The tool itself performs no interpretation — reading `context.md` and deciding
 what the content means is your AI agent's job.
 
@@ -335,7 +335,7 @@ against each other ("Language in, language out").
 |---|---|---|
 1 | `--transcript FILE` — an `.srt` / `.vtt` / `.smi` file you name | **stops** when the file yields nothing to use: `transcript-not-found` or `transcript-rejected`, exit 2 |
 2 | **the subtitles the video already has** — every sidecar beside it (`lecture.ko.srt`, `lecture.srt`, `lecture.mp4.srt`) *and* every text track `split` demuxed to `<video>.analysis/subs/track<n>.srt`, ranked as **one** list | records the reason, opens the next candidate; falls through only when all are spent |
-3 | **Whisper**, decoding the original video's audio directly — no intermediate file (no audio stream at all → empty transcript). **Needs the `[stt]` extra** | `stt-backend-missing` / `stt-model-unavailable`, exit 4 |
+3 | **Whisper**, decoding the original video's audio directly — no intermediate file (no audio stream at all → empty transcript). **Local backends need the `[stt]` extra; whisper-asr uses your configured service** | `stt-backend-missing` / `stt-model-unavailable`, exit 4 |
 
 Rung 2 is one rung on purpose. Its candidates are ordered by **language first** and by
 where they came from only afterwards, so a container track in the language you asked for
@@ -455,13 +455,30 @@ yt-dlp --write-subs --sub-langs ko --convert-subs srt <url>
 
 ## Whisper's first run needs network
 
-Video is read from local files only — nothing is ever fetched or uploaded. But **the STT
+Video is read from local files. Local backends do not upload media; the explicitly selected whisper-asr backend uploads audio to your configured service. But **the STT
 model weights** are not bundled: the first `transcribe` *that reaches Whisper* downloads
 them from Hugging Face and caches them (`tiny` ≈ 74MB · default `small` ≈ 460MB · `large`
 ≈ 3.1GB). That download is separate from, and on top of, the `[stt]` install itself. On a
 network-restricted machine such a run ends with `stt-model-unavailable` (exit code 4) —
 whereas a video carrying a usable subtitle finishes offline, because nothing on that path
 needs a model. `analysis-video doctor` reports cache state without touching the network.
+
+### 远程 Whisper ASR 服务
+
+支持 [ahmetoner/whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice) 的 `POST /asr` 接口。只需 AV 基本安装，不需要本地 Whisper 后端或模型。
+
+```powershell
+$env:ANALYSIS_VIDEO_ASR_URL = "http://your-server:9000"
+uv run --locked analysis-video analyze video.mp4 --stt-backend whisper-asr
+```
+
+也可通过 `--asr-url` 传地址，支持服务根地址、反向代理路径或完整的 `/asr` 地址。`--asr-timeout` 设置请求超时秒数（默认 1800），对应环境变量 `ANALYSIS_VIDEO_ASR_TIMEOUT`。启用服务端鉴权时，通过 `ANALYSIS_VIDEO_ASR_API_KEY` 提供 `X-API-Key`，不要把密钥写进项目文件。
+
+`auto` 仍只选择本地后端；可设置 `ANALYSIS_VIDEO_STT=whisper-asr` 持续使用远程服务。字幕仍优先，有字幕时不上传；`--no-subtitles` 可强制走语音识别。已有转录继续复用，切换服务或后端后需要重新识别时，执行 `transcribe --force`，再执行 `analyze` 更新画面材料。
+
+上传内容是临时的 16 kHz、单声道 WAV，不上传画面；请求 `task=transcribe&output=json&encode=true&word_timestamps=true`。支持旧版段内词级时间戳和新版顶层 `words`，缺少词级时间时保留段落时间，不虚构精度。临时音频在请求结束或失败后删除。
+
+模型由服务端 `ASR_MODEL` 管理，`--model` 不会切换服务端模型。结果记为 `backend=whisper-asr`、`device=remote`、`model=server-configured`，记录服务接口地址但不记录 API Key。HTTP 错误或超时不自动重试、不回退到本地；文件超过服务端上传限制时会明确报错，暂不自动分块。`doctor` 只检查配置，不探测服务可达性。
 
 ## Speech-to-text backends — selected per platform
 

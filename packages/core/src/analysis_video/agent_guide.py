@@ -25,7 +25,7 @@ argument"). There is no URL form: a link passed where `<video>` goes is just a
 path that does not exist (`video-not-found`, exit 2). Everything below reads a
 file that is already on disk — no video is ever fetched for you.
 
-The tool reaches the network for one thing, and only when it actually has to
+Local transcription reaches the network for model weights, and only when it actually has to
 recognise speech: the STT model weights, pulled from HuggingFace the first time
 whisper runs and then cached (`tiny` about 74MB, `small` about 460MB, `large`
 about 3.1GB; @MODEL_DEFAULT@ is the default). **A transcript that came from
@@ -367,6 +367,7 @@ specified once under **Shared options**.
 analysis-video analyze <video> [--out DIR]
     [--transcript PATH] [--sub-lang CODE] [--no-subtitles]
     [--model SIZE] [--stt-backend NAME] [--language CODE]
+    [--asr-url URL] [--asr-timeout SECONDS]
     [--range A-B ...] [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
     [--sharpness-threshold F] [--video-type TYPE]
@@ -395,7 +396,7 @@ analysis-video split <video> [--out DIR]
 Takes no other flags. It writes exactly two kinds of thing: `video.mkv` (the
 video stream, copied without re-encoding) and `subs/track<n>.srt`.
 
-**There is no `audio.wav`, and nothing downstream wants one.** When whisper has
+**There is no persistent `audio.wav`.** The remote whisper-asr backend uses a temporary WAV upload; local backends use the audio array directly. When whisper has
 to run it decodes the original video directly — measured on three videos, the
 audio array it gets that way is bit-identical to the one an extracted wav would
 have given (the decoder does not care which container it reads). A wav file was
@@ -419,6 +420,7 @@ from "there were, and none could be used".
 ```
 analysis-video transcribe <video> [--out DIR] [--transcript PATH]
     [--sub-lang CODE] [--no-subtitles] [--model SIZE] [--stt-backend NAME]
+    [--asr-url URL] [--asr-timeout SECONDS]
     [--language CODE] [--force]
 ```
 
@@ -806,10 +808,27 @@ transcript that came from subtitles has no model size at all. Larger models cost
 noticeably more time; on Korean lecture audio what they mostly buy you is better
 sentence segmentation. Note the reuse rule under `--force` above.
 
+### 远程 Whisper ASR 服务
+
+支持 [ahmetoner/whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice) 的 `POST /asr` 接口。只需 AV 基本安装，不需要本地 Whisper 后端或模型。
+
+```powershell
+$env:ANALYSIS_VIDEO_ASR_URL = "http://your-server:9000"
+uv run --locked analysis-video analyze video.mp4 --stt-backend whisper-asr
+```
+
+也可通过 `--asr-url` 传地址，支持服务根地址、反向代理路径或完整的 `/asr` 地址。`--asr-timeout` 设置请求超时秒数（默认 1800），对应环境变量 `ANALYSIS_VIDEO_ASR_TIMEOUT`。启用服务端鉴权时，通过 `ANALYSIS_VIDEO_ASR_API_KEY` 提供 `X-API-Key`，不要把密钥写进项目文件。
+
+`auto` 仍只选择本地后端；可设置 `ANALYSIS_VIDEO_STT=whisper-asr` 持续使用远程服务。字幕仍优先，有字幕时不上传；`--no-subtitles` 可强制走语音识别。已有转录继续复用，切换服务或后端后需要重新识别时，执行 `transcribe --force`，再执行 `analyze` 更新画面材料。
+
+上传内容是临时的 16 kHz、单声道 WAV，不上传画面；请求 `task=transcribe&output=json&encode=true&word_timestamps=true`。支持旧版段内词级时间戳和新版顶层 `words`，缺少词级时间时保留段落时间，不虚构精度。临时音频在请求结束或失败后删除。
+
+模型由服务端 `ASR_MODEL` 管理，`--model` 不会切换服务端模型。结果记为 `backend=whisper-asr`、`device=remote`、`model=server-configured`，记录服务接口地址但不记录 API Key。HTTP 错误或超时不自动重试、不回退到本地；文件超过服务端上传限制时会明确报错，暂不自动分块。`doctor` 只检查配置，不探测服务可达性。
+
 ### `--stt-backend NAME` — analyze, transcribe
 One of: @BACKENDS@. Resolution order is flag → `ANALYSIS_VIDEO_STT` environment
 variable → `auto`. `auto` picks mlx on Apple Silicon, otherwise faster-whisper,
-otherwise whichever of the two is installed. Both backends come from the
+otherwise whichever of the two is installed. Both local backends come from the
 `@STT_EXTRA@` extra and neither is present in a plain install; naming one
 that is not installed is `stt-backend-missing` (exit 4) — there is no silent
 fallback, and no fallback to the other backend either. `analysis-video doctor`

@@ -23,7 +23,7 @@ uvx --from "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.g
 # → lecture.mp4.analysis/runs/full/context.md
 ```
 
-本地解析不需要 API Key，也不上传视频。后续 Agent 阅读文字和图片时，是否发送给云端模型取决于你使用的 Agent 和模型配置。
+默认本地解析不需要 API Key，也不上传视频；显式选择远程 whisper-asr 后端时，将音频上传到配置的服务。后续 Agent 阅读文字和图片时，是否发送给云端模型取决于你使用的 Agent 和模型配置。
 
 ---
 
@@ -427,6 +427,23 @@ yt-dlp --write-subs --sub-langs ko --convert-subs srt <url>
 
 模型权重在首次实际运行 Whisper 时从 Hugging Face **另外下载**并缓存：`tiny` 约 74 MB、默认 `small` 约 460 MB、`large` 约 3.1 GB。`analysis-video doctor` 不联网即可报告缓存状态。
 
+### 远程 Whisper ASR 服务
+
+支持 [ahmetoner/whisper-asr-webservice](https://github.com/ahmetoner/whisper-asr-webservice) 的 `POST /asr` 接口。只需 AV 基本安装，不需要本地 Whisper 后端或模型。
+
+```powershell
+$env:ANALYSIS_VIDEO_ASR_URL = "http://your-server:9000"
+uv run --locked analysis-video analyze video.mp4 --stt-backend whisper-asr
+```
+
+也可通过 `--asr-url` 传地址，支持服务根地址、反向代理路径或完整的 `/asr` 地址。`--asr-timeout` 设置请求超时秒数（默认 1800），对应环境变量 `ANALYSIS_VIDEO_ASR_TIMEOUT`。启用服务端鉴权时，通过 `ANALYSIS_VIDEO_ASR_API_KEY` 提供 `X-API-Key`，不要把密钥写进项目文件。
+
+`auto` 仍只选择本地后端；可设置 `ANALYSIS_VIDEO_STT=whisper-asr` 持续使用远程服务。字幕仍优先，有字幕时不上传；`--no-subtitles` 可强制走语音识别。已有转录继续复用，切换服务或后端后需要重新识别时，执行 `transcribe --force`，再执行 `analyze` 更新画面材料。
+
+上传内容是临时的 16 kHz、单声道 WAV，不上传画面；请求 `task=transcribe&output=json&encode=true&word_timestamps=true`。支持旧版段内词级时间戳和新版顶层 `words`，缺少词级时间时保留段落时间，不虚构精度。临时音频在请求结束或失败后删除。
+
+模型由服务端 `ASR_MODEL` 管理，`--model` 不会切换服务端模型。结果记为 `backend=whisper-asr`、`device=remote`、`model=server-configured`，记录服务接口地址但不记录 API Key。HTTP 错误或超时不自动重试、不回退到本地；文件超过服务端上传限制时会明确报错，暂不自动分块。`doctor` 只检查配置，不探测服务可达性。
+
 ## 面向 Agent 的输出约定
 
 - **stdout**：每次调用一个 JSON 对象，形如 `{"ok": true, ...}`，或包含 `kind`、`message`、可选 `hint` 的错误对象。例外：`agent-guide` 输出 Markdown，`--help` 和 `--version` 输出纯文本。
@@ -486,7 +503,7 @@ Apple Silicon 的 Python 3.14 曾受限，直到 MLX 0.32 提供 cp314 wheel；�
 
 **会上传视频吗？**
 
-本工具的解码、画面检测、语音识别都在本地运行。首次识别可能下载模型权重；有字幕和已安装依赖时可离线解析。后续 Agent 是否发送产物到云端，取决于模型配置。
+默认的解码、画面检测和语音识别都在本地运行。首次本地识别可能下载模型权重；有字幕和已安装依赖时可离线解析。显式选择 whisper-asr 后端时，仅将音频上传到配置的服务，画面仍在本地处理。后续 Agent 是否发送产物到云端，取决于模型配置。
 
 **分析目录占多少磁盘？**
 

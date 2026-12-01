@@ -1,6 +1,6 @@
 """所有转录来源共用结果契约。
 
-text 为全文；segments 含 start/end/text；words 含 word/start/end；backend 为 subtitle、mlx、faster-whisper 或 none；device 为 none、metal、cuda 或 cpu；model 为字幕格式或模型名；source 记录来源。
+text 为全文；segments 含 start/end/text；words 含 word/start/end；backend 为 subtitle、mlx、faster-whisper、whisper-asr 或 none；device 为 none、metal、cuda、cpu 或 remote；model 为字幕格式、模型名或 server-configured；source 记录来源。
 
 无音频且无字幕也遵循相同模式。字幕仅有句级时间，words 始终为空，不能虚构词级精度。"""
 

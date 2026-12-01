@@ -58,6 +58,8 @@ description: >
 
 必须通过 `review` 保存报告。停在 `read` 会导致下次会话找不到分析结果，需要重新读取图片。
 
+远程转录使用 whisper-asr-webservice 时，按 agent-guide 配置 whisper-asr 后端；音频会上传到指定服务。auto 保持本地选择，字幕优先和 review 流程不变。
+
 ## 图片预算
 
 `next.cost` 给出 `context.md` 引用的图片数量和大致开销，这些图片已是缩小后的阅读副本。超出上下文预算时：

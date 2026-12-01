@@ -13,7 +13,7 @@ from .base import DEFAULT_MODEL
 
 # 后端名与用于检测安装情况的导入名集中映射，避免分散定义不一致。
 MODULES = {"mlx": "mlx_whisper", "faster-whisper": "faster_whisper"}
-BACKENDS = tuple(MODULES)
+BACKENDS = (*MODULES, "whisper-asr")
 
 # extra 名称集中定义，确保 CLI 与 agent-guide 给出一致安装命令。
 STT_EXTRA = "analysis-video[stt]"
@@ -65,6 +65,8 @@ notes 保存此前字幕候选不可用的原因，并附入错误 details，便
                             f"或通过 --transcript 指定，即可在没有语音后端时分析",
                        details={"notes": list(notes)} if notes else None)
 
+    if choice == "whisper-asr":
+        return choice
     if not find_spec(MODULES[choice]):
         raise CliError(EXIT_DEPS, "stt-backend-missing",
                        f"请求的 STT 后端 '{choice}'（{MODULES[choice]}）尚未"
@@ -106,10 +108,17 @@ def cuda_available() -> bool:
 
 
 def transcribe_audio(media_path: Path, model_size: str = DEFAULT_MODEL,
-                     backend: str | None = None, language: str | None = None) -> dict:
-    """media_path 可为任意带音轨的容器，包括原视频；load_audio_mono16k 直接生成统一数组，不需要中间 WAV。默认模型引用 base.DEFAULT_MODEL，避免库调用与 CLI 使用不同默认值。"""
+                     backend: str | None = None, language: str | None = None, *,
+                     asr_url: str | None = None, asr_timeout: float | None = None) -> dict:
+    """从源媒体解码统一音频数组；本地后端直接识别，whisper-asr 上传临时 WAV。默认模型仅用于本地后端。"""
     from .. import media
     name = resolve_backend(backend)
+    if name == "whisper-asr":
+        from . import backend_asr
+        backend_asr.configuration(asr_url, asr_timeout)
+        audio = media.load_audio_mono16k(media_path)
+        return backend_asr.transcribe(audio, language=language,
+                                      url=asr_url, timeout=asr_timeout)
     audio = media.load_audio_mono16k(media_path)
     if name == "mlx":
         from . import backend_mlx

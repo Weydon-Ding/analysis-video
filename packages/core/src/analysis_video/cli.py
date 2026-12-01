@@ -146,7 +146,8 @@ SUBTITLE_KINDS = ("explicit", "sidecar", "embedded")
 def run_transcribe(video: Path, out_dir: Path, model: str | None,
                    backend: str | None, language: str | None,
                    force: bool = False, transcript: Path | None = None,
-                   no_subtitles: bool = False, sub_lang: str | None = None) -> dict:
+                   no_subtitles: bool = False, sub_lang: str | None = None,
+                   asr_url: str | None = None, asr_timeout: float | None = None) -> dict:
     """转录来源依次处理：--no-subtitles、--transcript、字幕候选、无音轨、Whisper；前一分支满足后不再继续。
 
 外置字幕与内嵌轨必须合并排序，语言是第一排序键，否则外置的其他语言会压过内嵌的目标语言。model=None 表示未明确请求模型，必须在缓存复用判断后才应用默认值。
@@ -181,6 +182,7 @@ sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，�
         log(f"[transcribe] {changed}")
         notes.append(changed)
     # 明确请求必须与实际转录来源一致，不能仅凭旧输入指纹跳过。
+    explicit_model = model
     if model is None:
         model = DEFAULT_MODEL
 
@@ -190,7 +192,15 @@ sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，�
     result = None if no_subtitles else _subtitle_transcript(
         explicit, sidecars, tracks, duration, notes, target)
     if result is None:
-        result = _audio_transcript(video, split_info, model, backend, language, notes)
+        remote_options = {}
+        if asr_url is not None or asr_timeout is not None:
+            remote_options = {"asr_url": asr_url, "asr_timeout": asr_timeout}
+        result = _audio_transcript(video, split_info, model, backend, language, notes,
+                                   **remote_options)
+        if result["backend"] == "whisper-asr" and explicit_model is not None:
+            note = "--model 仅适用于本地后端；远程服务使用其 ASR_MODEL 配置"
+            log(f"[transcribe] {note}")
+            result["source"]["notes"].append(note)
 
     # 将语言匹配结果和来源信息一并写入产物。
     mismatch = mark_target_language(result, target, requested=requested is not None)
@@ -206,7 +216,7 @@ sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，�
         "backend": result["backend"], "device": result["device"],
         "model": result["model"],
         # 字幕来源不使用 Whisper 模型，model_size 应为 None；记录默认模型会误导用户无意义地重新转录。
-        "model_size": model if source["kind"] == "whisper" else None,
+        "model_size": model if source["kind"] == "whisper" and result["device"] != "remote" else None,
         "n_segments": len(result["segments"]), "n_words": len(result["words"]),
         # 详细原因存入 transcript.json；结果 JSON 只给结论，使调用方立即知道是否采用了字幕。
         "source_kind": source["kind"], "source_path": source["path"],
@@ -248,6 +258,8 @@ def _reuse_transcript(prev: dict, duration: float, model: str | None,
         elif prev["source_kind"] in SUBTITLE_KINDS:
             notes.append(f"本次分析的转录来自字幕（{prev['source_kind']}）— "
                          f"指定的 --model（{model}）仅在使用 Whisper 转录时生效")
+        elif prev["backend"] == "whisper-asr":
+            notes.append("远程转录使用服务端 ASR_MODEL，--model 不修改服务端模型")
     # 仅语言偏好变化不会强制重新转录；若候选文件变化，输入指纹已触发失效。走到此处说明仍选中同一文件，只需说明不匹配；未知语言不判为不匹配。
     if requested is not None and result["language_mismatch"]:
         notes.append(f"复用的转录语言为 '{prev['language']}'，而请求的字幕"
@@ -342,8 +354,9 @@ def _log_adopted(label: str, result: dict) -> None:
 
 
 def _audio_transcript(video: Path, split_info: dict, model: str, backend: str | None,
-                      language: str | None, notes: list[str]) -> dict:
-    """没有音轨时生成空转录，否则执行 Whisper。直接将源视频交给后端，不经过中间 WAV；load_audio_mono16k 对不同容器产生相同数组，样例已验证。
+                      language: str | None, notes: list[str], *,
+                      asr_url: str | None = None, asr_timeout: float | None = None) -> dict:
+    """没有音轨时生成空转录，否则执行 Whisper。源视频由 STT 层解码，本地后端读取数组，远程后端上传临时 WAV。
 
 这是流程唯一解码音频的位置，字幕可用时不会触发。不能传分离后的 video.mkv，因为它只含视频流。空结果也通过 stt.base 创建，保持统一格式。"""
     # split 即使没有音轨也必须写入 has_audio=False；通过格式检查后该字段必定存在，不用 .get 掩盖缺失。
@@ -352,9 +365,17 @@ def _audio_transcript(video: Path, split_info: dict, model: str, backend: str | 
         return empty_result([*notes, "没有音频流，无内容可转录"])
     # 只有确实需要语音识别时，缺少可选后端才返回退出码 4。此前积累的字幕拒绝原因尚未写入转录文件，必须随错误传回。
     resolved = stt.resolve_backend(backend, notes=notes)
-    log(f"[transcribe] 正在使用 STT 后端={resolved}、模型={model} 转录...")
+    if (asr_url is not None or asr_timeout is not None) and resolved != "whisper-asr":
+        raise CliError(EXIT_INPUT, "conflicting-options",
+                       "--asr-url/--asr-timeout 需要 --stt-backend whisper-asr")
+    remote_options = {}
+    if resolved == "whisper-asr":
+        remote_options = {"asr_url": asr_url, "asr_timeout": asr_timeout}
+        log("[transcribe] 正在上传音频到配置的 Whisper ASR 服务，模型由服务端管理...")
+    else:
+        log(f"[transcribe] 正在使用 STT 后端={resolved}、模型={model} 转录...")
     result = stt.transcribe_audio(video, model_size=model,
-                                  backend=backend, language=language)
+                                  backend=backend, language=language, **remote_options)
     return add_notes(result, notes)
 
 
@@ -567,7 +588,8 @@ def cmd_transcribe(args) -> int:
     run_split(video, out_dir)  # 幂等执行：阶段未完成时才运行。
     r = run_transcribe(video, out_dir, args.model, args.stt_backend, args.language,
                        force=args.force, transcript=args.transcript,
-                       no_subtitles=args.no_subtitles, sub_lang=args.sub_lang)
+                       no_subtitles=args.no_subtitles, sub_lang=args.sub_lang,
+                       asr_url=args.asr_url, asr_timeout=args.asr_timeout)
     emit({"ok": True, "out_dir": str(out_dir), **r,
           "next": next_step(video, out_dir)})
     return EXIT_OK
@@ -608,7 +630,8 @@ def cmd_analyze(args) -> int:
     stages.append(run_transcribe(video, out_dir, args.model, args.stt_backend,
                                  args.language, transcript=args.transcript,
                                  no_subtitles=args.no_subtitles,
-                                 sub_lang=args.sub_lang))
+                                 sub_lang=args.sub_lang, asr_url=args.asr_url,
+                                 asr_timeout=args.asr_timeout))
     if args.until == "transcribe":
         emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
               "next": next_step(video, out_dir)})
@@ -778,6 +801,18 @@ def _stt_capability() -> dict:
     if resolved is not None:
         # 检查模型缓存以判断当前能否直接转录；无缓存时首次运行需下载 tiny 约 74MB 至 large 约 3.1GB。doctor 不接收参数，因此检查与默认 analyze 相同的默认模型。
         cap.update(stt.model_status(resolved, DEFAULT_MODEL))
+    from .stt import backend_asr
+    remote = {"configured": False, "reachable": None,
+              "note": "仅检查配置，不联网；需显式选择 whisper-asr，auto 只选择本地后端"}
+    try:
+        endpoint, timeout = backend_asr.configuration()
+        remote.update(configured=True, endpoint=endpoint, timeout=timeout)
+    except CliError as exc:
+        remote["error"] = exc.kind
+    cap["remote"] = remote
+    if os.environ.get("ANALYSIS_VIDEO_STT") == "whisper-asr":
+        cap.update(available=remote["configured"], resolved_backend="whisper-asr",
+                   model="server-configured", repo=None, cached=None, cache_dir=None)
     return cap
 
 
@@ -866,6 +901,10 @@ def _add_stt_options(sp: argparse.ArgumentParser) -> None:
                     help=f"Whisper 模型大小（默认：{DEFAULT_MODEL}）")
     sp.add_argument("--stt-backend", choices=["auto", *stt.BACKENDS],
                     default=None, help="STT 后端（默认：按平台自动选择）")
+    sp.add_argument("--asr-url", default=None,
+                    help="whisper-asr-webservice 地址（或 ANALYSIS_VIDEO_ASR_URL），自动补 /asr")
+    sp.add_argument("--asr-timeout", type=_positive_finite, default=None,
+                    help="远程请求超时秒数（或 ANALYSIS_VIDEO_ASR_TIMEOUT，默认 1800）")
     sp.add_argument("--language", metavar="CODE", default=None,
                     help="Whisper 识别音频时的语言提示（默认：自动检测）。"
                          "字幕选择使用 --sub-lang，不使用此值")
@@ -895,6 +934,13 @@ THRESHOLDS = [
     ("cut-area-threshold", "cut_area_threshold", frames_mod.DEFAULT_CUT_AREA_THRESHOLD,
      "切换面积（显著变化像素的比例）— 超过阈值即判定为事件，按面积计算，不被全图均值稀释"),
 ]
+
+
+def _positive_finite(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("必须是正的有限数值")
+    return number
 
 
 def _nonnegative_finite(value: str) -> float:
