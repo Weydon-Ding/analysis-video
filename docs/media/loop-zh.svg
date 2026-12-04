@@ -19,7 +19,7 @@
 <path d="M 755 160 L 746 155.5 L 746 164.5 Z" fill="#3ddbc8"/>
 <rect x="668" y="186" width="208" height="76" rx="8" fill="#070a0e" stroke="#232a35"/>
 <text x="772" y="208" font-size="13" fill="#8b96a5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">split</text>
-<text x="772" y="228" font-size="13" fill="#8b96a5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">transcribe</text>
+<text x="772" y="228" font-size="13" fill="#8b96a5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">subtitles</text>
 <text x="772" y="248" font-size="13" fill="#8b96a5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">检测画面变化</text>
 <text x="611.0" y="290" font-size="13" fill="#d5dae2" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">context.md</text>
 <text x="611.0" y="324" font-size="12" fill="#8b96a5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace" font-weight="normal" font-style="normal">next: do=read · 6 张图片 · 2,652 token</text>

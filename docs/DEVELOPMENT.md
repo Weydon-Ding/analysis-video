@@ -2,7 +2,7 @@
 
 ## 源码与测试
 
-仓库为 uv 工作区，核心与 GUI 位于 `packages/`，各有 `src/`、`tests/` 和 `pyproject.toml`。`examples/` 生成演示资源，`site/` 构建展示网站。
+仓库为 uv 工作区，核心位于 `packages/core/`，包含 `src/`、`tests/` 和 `pyproject.toml`。`examples/` 生成演示资源，`site/` 构建展示网站。
 
 在仓库根目录准备核心开发环境：
 
@@ -11,16 +11,15 @@ uv sync --package analysis-video --group dev
 uv run --package analysis-video pytest packages/core/tests
 ```
 
-工作区默认开发组提供 pytest、PyYAML；核心开发组包含本地语音识别及可视化依赖。只改文档时，已有可用环境可直接运行测试，无需反复同步。
+工作区默认开发组提供 pytest、PyYAML；核心开发组包含可视化依赖；测试使用合成视频和字幕，不下载语音模型。只改文档时，已有可用环境可直接运行测试，无需反复同步。
 
-需要完整 GUI 开发环境时：
+Web 报告的 HTML 与 JavaScript 位于核心包 `templates/`，导出时内嵌为单文件。标记与评估逻辑用 Node.js 20+ 的内置测试运行器验证，无 npm 项目依赖：
 
-```sh
-uv sync --all-packages --group dev
-uv run pytest
-```
+~~~sh
+node --test packages/core/tests/web/*.test.cjs
+~~~
 
-GUI 集成测试可能下载模型并需要桌面、Qt 和音频系统库；具体发行检查见[发布流程](RELEASING.md)。
+交互修改另用浏览器检查桌面和窄屏、深浅色、标记保存及导入导出。发布检查见[发布流程](RELEASING.md)。
 
 ## 文档职责
 
@@ -31,7 +30,7 @@ GUI 集成测试可能下载模型并需要桌面、Qt 和音频系统库；具�
 - `docs/RELEASING.md`：构建、校验、发行；CHANGELOG 在发布时维护。
 - `site/`：中文展示页面，参数与配置链接到文档。
 
-修改运行说明时只编辑对应主题 Markdown。`agent_guide.py` 负责加载主题并填入代码常量，默认输出完整指南；`agent-guide --topic` 用于按需阅读。转录与 ASR 详细配置只维护在 `transcription.md`。
+修改运行说明时只编辑对应主题 Markdown。`agent_guide.py` 负责加载主题并填入代码常量，默认输出完整指南；`agent-guide --topic` 用于按需阅读。字幕读取规则只维护在 `subtitles.md`。
 
 Skill 源模板在 `skill.py`，仓库不保存生成副本。模板只保留发现入口、流程与约束，环境维护放在生成的 `references/maintenance.md`；修改后在临时目录生成检查，不覆盖使用者已安装的 Skill。
 

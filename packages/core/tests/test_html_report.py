@@ -327,7 +327,7 @@ def test_requested_frames_appear_without_duplicate_speech(analysis):
 def test_report_failure_keeps_materials_and_requests_only_export(analysis, monkeypatch):
     root, unit = analysis
     state = manifest.load_state(root)
-    for stage in ("split", "transcribe", "frames"):
+    for stage in ("split", "subtitles", "frames"):
         manifest.mark_done(state, stage, {})
     manifest.save_state(root, state)
     runs.write_index(root, [{"name": "full", "range": None}])
@@ -350,7 +350,7 @@ def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, cap
     def forbidden(*args, **kwargs):
         raise AssertionError("报告重建不应重新解析")
     monkeypatch.setattr(cli, "run_frames", forbidden)
-    monkeypatch.setattr(cli, "run_transcribe", forbidden)
+    monkeypatch.setattr(cli, "run_subtitles", forbidden)
     assert cli.main(["report", str(video), "--out", str(root), "--run", "full"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["path"] == str(unit / "report.html")

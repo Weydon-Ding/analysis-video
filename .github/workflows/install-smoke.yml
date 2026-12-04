@@ -7,18 +7,14 @@ on:
     branches: [main]
     paths:
       - "packages/core/pyproject.toml"
-      - "packages/gui/pyproject.toml"
       # 实际安装运行 version/agent-guide，因此源码变化也触发。
       - "packages/core/src/**"
-      - "packages/gui/src/**"
       - ".github/workflows/install-smoke.yml"
   pull_request:
     paths:
       - "packages/core/pyproject.toml"
-      - "packages/gui/pyproject.toml"
       # 实际安装运行 version/agent-guide，因此源码变化也触发。
       - "packages/core/src/**"
-      - "packages/gui/src/**"
       - ".github/workflows/install-smoke.yml"
   schedule:
     # 上游发布可能在本仓库无新提交时破坏依赖。
@@ -44,62 +40,30 @@ jobs:
           # 不复制根 override，保持与最终用户安装一致。
           test ! -e "$RUNNER_TEMP/smoke/pyproject.toml"
 
-      - name: 验证基本安装与 stt 组合
+      - name: 验证基础安装与可视化依赖
         working-directory: ${{ runner.temp }}/smoke
         run: |
           set -uo pipefail
-          # 基本安装应无后端；stt 在支持平台须包含后端，防止 uv 静默忽略错误 extra。已知无 wheel 组合仅提供基本能力，实际请求语音识别才退出 4。
-          BACKENDS='mlx-whisper|faster-whisper'
-          resolve() {   # $1=平台 $2=Python $3=安装目标
-            uv pip install --dry-run --python "$2" --python-platform "$1" \
-              --target "$RUNNER_TEMP/t" --no-build "$3" 2>&1
-          }
-          backends_in() {   # 解析结果中的 STT 后端，无则空字符串
-            # grep 无匹配的 1 属正常答案，需显式吸收，避免 bash -e 和 pipefail 提前终止。
-            printf '%s\n' "$1" | { grep -oE "^ *\+ ($BACKENDS)==[^ ]+" || true; } \
-              | sed -E 's/^ *\+ //' | sort -u | paste -sd, -
-          }
           fail=0
           for plat in aarch64-apple-darwin x86_64-apple-darwin \
                       x86_64-manylinux_2_28 aarch64-manylinux_2_28 \
                       x86_64-pc-windows-msvc; do
             for py in 3.11 3.12 3.13 3.14; do
-              label="$plat py$py"
-              status=ok
-              if base=$(resolve "$plat" "$py" ./core); then
-                base_backends=$(backends_in "$base")
-                if [ -n "$base_backends" ]; then
-                  echo "  ↳ $label · 基本安装意外包含 STT 后端: $base_backends"
-                  status=FAIL
+              for spec in ./core './core[viz]'; do
+                if result=$(uv pip install --dry-run --python "$py" --python-platform "$plat" \
+                    --target "$RUNNER_TEMP/t" --no-build "$spec" 2>&1); then
+                  if printf '%s\n' "$result" | grep -E '^ *\+ (mlx-whisper|faster-whisper|torch|videocaptioner|pyside6-essentials|pyqtgraph|sounddevice|nvidia-[^=]+)==' >/dev/null; then
+                    echo "FAIL $plat py$py $spec 意外引入转录依赖"
+                    fail=1
+                  else
+                    echo "ok $plat py$py $spec"
+                  fi
+                else
+                  echo "FAIL $plat py$py $spec"
+                  printf '%s\n' "$result" | tail -5
+                  fail=1
                 fi
-              else
-                echo "  ↳ $label · 基本安装解析失败"
-                printf '%s\n' "$base" | tail -5
-                base_backends=""
-                status=FAIL
-              fi
-
-              if stt=$(resolve "$plat" "$py" './core[stt]'); then
-                stt_backends=$(backends_in "$stt")
-              else
-                echo "  ↳ $label · [stt] 解析失败"
-                printf '%s\n' "$stt" | tail -5
-                stt_backends=""
-                status=FAIL
-              fi
-
-              want=some
-              case "$plat" in *apple-darwin) [ "$py" = "3.14" ] && want=none ;; esac
-              if [ "$want" = some ] && [ -z "$stt_backends" ]; then
-                echo "  ↳ $label · [stt] 未包含后端，请检查 extra 和平台标记"
-                status=FAIL
-              fi
-              if [ "$want" = none ] && [ -n "$stt_backends" ]; then
-                echo "::warning::$label · 原不支持组合包含 $stt_backends，请确认上游 wheel 并更新支持范围"
-              fi
-              printf '%-4s %s · 基本=%s · [stt]=%s\n' \
-                "$status" "$label" "${base_backends:-无后端}" "${stt_backends:-无}"
-              [ "$status" = ok ] || fail=1
+              done
             done
           done
           exit $fail
@@ -108,7 +72,7 @@ jobs:
         working-directory: ${{ runner.temp }}/smoke
         run: |
           set -uo pipefail
-          # Windows ARM64 缺必需 OpenCV wheel，与 STT 无关，只检查基本安装。上游开始支持时警告更新文档，不阻断发布。
+          # Windows ARM64 缺必需 OpenCV wheel，只检查基本安装。上游开始支持时警告更新文档，不阻断发布。
           if uv pip install --dry-run --python 3.12 \
                --python-platform aarch64-pc-windows-msvc \
                --target "$RUNNER_TEMP/t2" --no-build ./core >/dev/null 2>&1; then
@@ -116,66 +80,6 @@ jobs:
           else
             echo "ok（仍不支持，符合预期）"
           fi
-
-  resolve-gui:
-    name: GUI 依赖解析（所有平台，仅 wheel）
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.0.0
-        with:
-          enable-cache: false   # 同上，模拟全新解析
-
-      # 本地构建 core wheel 作为索引，即使未发布也可验证 GUI 依赖。
-      - name: 准备本地核心 wheel
-        run: uv build --package analysis-video --out-dir "$RUNNER_TEMP/idx"
-
-      - name: 复制到仓库外以隔离 uv.lock
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/smoke-gui"
-          cp -R packages/gui "$RUNNER_TEMP/smoke-gui/gui"
-          test ! -e "$RUNNER_TEMP/smoke-gui/pyproject.toml"
-          # GUI 成员须独立安装，不能含 workspace sources。仅匹配表头排除注释；用 if，避免 ! cmd 在 set -e 下不构成有效防护。
-          if grep -qE '^\[tool\.uv\.sources\]' "$RUNNER_TEMP/smoke-gui/gui/pyproject.toml"; then
-            echo "::error::请将 packages/gui/pyproject.toml 的 [tool.uv.sources] 移到根目录"
-            exit 1
-          fi
-
-      - name: 验证全部支持组合可解析
-        working-directory: ${{ runner.temp }}/smoke-gui
-        run: |
-          set -uo pipefail
-          fail=0
-          # GUI 仅查看产物，不需要 STT。Qt 在 Linux 要求 x86_64 glibc 2.28、aarch64 2.31，较核心更高。
-          for plat in aarch64-apple-darwin x86_64-apple-darwin \
-                      x86_64-manylinux_2_28 aarch64-manylinux_2_31 \
-                      x86_64-pc-windows-msvc; do
-            for py in 3.11 3.12 3.13 3.14; do
-              if uv pip install --dry-run --python "$py" --python-platform "$plat" \
-                   --find-links "$RUNNER_TEMP/idx" \
-                   --target "$RUNNER_TEMP/tg" --no-build ./gui >/dev/null 2>&1; then
-                echo "ok   $plat py$py"
-              else
-                echo "FAIL $plat py$py"
-                fail=1
-              fi
-            done
-          done
-          exit $fail
-
-      - name: 观察旧 Linux 的 Qt 回退版本
-        working-directory: ${{ runner.temp }}/smoke-gui
-        run: |
-          set -uo pipefail
-          # 此步骤只观察上游支持变化，按结果更新 GUI 支持范围。uv 将解析结果写 stderr，故合并 2>&1；无匹配为待报告状态，用 || true 避免 bash -e 提前终止。
-          for plat in x86_64-manylinux_2_28 aarch64-manylinux_2_31; do
-            v=$(uv pip install --dry-run --python 3.12 --python-platform "$plat" \
-                  --find-links "$RUNNER_TEMP/idx" \
-                  --target "$RUNNER_TEMP/tg2" --no-build ./gui 2>&1 \
-                | { grep -oE 'pyside6-essentials==[0-9.]+' || true; } | head -1)
-            echo "$plat → ${v:-解析失败}"
-          done
 
   install:
     name: 实际安装 · ${{ matrix.os }}
@@ -194,7 +98,7 @@ jobs:
       - name: 构建分发包
         run: uv build --package analysis-video --out-dir dist-release
 
-      # 在仓库外安装无 extra 的 wheel，version、agent-guide、doctor 均应工作。指南导入能检查分发包是否缺模块；doctor 应退出 0，可选后端缺失不是故障。
+      # 在仓库外安装无 extra 的 wheel，version、agent-guide、doctor 均应工作。指南导入能检查分发包是否缺模块；doctor 应退出 0。
       - name: 仓库外安装并运行（POSIX）
         if: runner.os != 'Windows'
         run: |

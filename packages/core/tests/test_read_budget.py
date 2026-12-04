@@ -98,7 +98,7 @@ def test_a_rejected_candidate_leaves_no_read_copy(monkeypatch, tmp_path):
 
 
 def test_an_accepted_candidate_keeps_both_resolutions(monkeypatch, tmp_path):
-    """副本是额外产物，原图仍供 GUI 与精细核对使用。"""
+    """副本是额外产物，原图仍供精细核对使用。"""
     frames_mod = _blank_pipeline(monkeypatch, tmp_path, content=True)
     out = tmp_path / "a"
     r = frames_mod.build_frames(tmp_path / "v.mkv", out)

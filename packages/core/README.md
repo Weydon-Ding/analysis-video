@@ -2,7 +2,7 @@
 
 命令行视频解析工具：从本地视频生成按时间对齐的转录、关键帧、Markdown、JSON 和用户 HTML 查看页。解析过程不调用 LLM，Agent 读取材料后通过 `review` 保存内容分析。
 
-核心包可独立安装，不依赖 GUI 或 Qt。基础安装支持字幕转录；本地语音识别、检测信号图按需安装可选依赖，远程 ASR 使用基础安装。
+核心包提供 CLI 和单文件 HTML 查看器。读取本地视频和已有字幕，没有字幕时继续分析画面。检测信号图按需安装 viz 可选依赖。
 
 ## 安装与使用
 
@@ -22,11 +22,11 @@ uv run --locked analysis-video status lecture.mp4
 
 ```sh
 analysis-video agent-guide --topic workflow
-analysis-video agent-guide --topic transcription
+analysis-video agent-guide --topic subtitles
 analysis-video agent-guide --topic commands
 ```
 
-省略 `--topic` 输出完整指南。其余主题为 `translations`、`frames`、`outputs`、`troubleshooting`。字幕、本地识别和远程 ASR 的详细配置统一放在 `transcription`，参数默认值由代码常量填入。
+省略 `--topic` 输出完整指南。其余主题为 `translations`、`frames`、`outputs`、`troubleshooting`。字幕读取规则统一放在 `subtitles`，参数默认值由代码常量填入。
 
 - [项目介绍](https://github.com/Weydon-Ding/analysis-video/blob/main/README.md)
 - [在线阅读指南源码](https://github.com/Weydon-Ding/analysis-video/blob/main/packages/core/src/analysis_video/guides/workflow.md)

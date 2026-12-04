@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from analysis_video import media, split
-from analysis_video.stt import subtitles as sub
+from analysis_video import subtitles as sub
 
 
 def _make_video(path: Path, fps: int = 10, seconds: float = 4.0) -> None:
@@ -212,7 +212,7 @@ def test_ass_track_drops_markup_but_keeps_dialogue(tmp_path):
     assert "a &lt; b \uadf8\ub9ac\uace0 List<T>" in text, \
         "此处不解实体，由读取端处理一次"
 
-    # 真实经过 split 写入、transcribe 读取的两次清理，验证实体只解码一次，不把字面标签变成真正标签而删除。
+    # 真实经过 split 写入、subtitles 读取的两次清理，验证实体只解码一次，不把字面标签变成真正标签而删除。
     cues, _ = sub.parse(text, "srt")
     assert any("a < b \uadf8\ub9ac\uace0 List<T>" in c.text for c in cues), \
         "重新读取后实体恰好解码一次"

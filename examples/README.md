@@ -1,6 +1,6 @@
 # examples — 演示资源生成脚本
 
-`docs/media/` 中用于公开展示的演示视频、分析示意图和 GUI 截图由这里的脚本生成。图示应能追溯数据来源，流水线变化后也能用同样的命令重新生成。流程 SVG 由 `site/make_diagrams.py` 生成。
+`docs/media/` 中用于公开展示的演示视频、分析示意图由这里的脚本生成。图示应能追溯数据来源，流水线变化后也能用同样的命令重新生成。流程 SVG 由 `site/make_diagrams.py` 生成。
 
 ## 为什么使用合成视频
 
@@ -14,17 +14,15 @@
 uv run python examples/make_demo_video.py            # 生成 docs/media/demo-pipeline.mp4 和 .en.srt
 uv run analysis-video analyze docs/media/demo-pipeline.mp4
 uv run python examples/make_context_figure.py        # 生成 docs/media/context-example.png
-uv run python examples/make_gui_screenshot.py        # 生成 GUI 截图
 ```
 
 | 文件 | 产物 | 输入 |
 |---|---|---|
 | `make_demo_video.py` | 41 秒合成课程视频，含无声音轨及配套字幕 | 无 |
 | `make_context_figure.py` | 将 context.md 的一个条目与其引用的画面并排展示 | 上述视频的分析结果 |
-| `make_gui_screenshot.py` | 使用真实分析结果打开 GUI，通过离屏渲染截图 | 上述视频的分析结果 |
 | `demo_style.py` | 绘图脚本共用的配色和字体 | 无 |
 
-没有引入新的依赖：Pillow 绘图、PyAV 编码、PySide6 截图，均属于现有工作区依赖。以上本地命令使用工作区源码；通过 Git 安装的调用方式见根目录 README。
+没有引入新的依赖：Pillow 绘图、PyAV 编码，均属于现有工作区依赖。以上本地命令使用工作区源码；通过 Git 安装的调用方式见根目录 README。
 
 ## 预期结果
 

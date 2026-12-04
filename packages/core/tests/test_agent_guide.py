@@ -9,8 +9,6 @@ from analysis_video.cli import build_parser, main
 from analysis_video.frames import (DEFAULT_ANCHOR_THRESHOLD,
                                    DEFAULT_CUT_AREA_THRESHOLD,
                                    DEFAULT_RATE_THRESHOLD)
-from analysis_video.stt import BACKENDS
-from analysis_video.stt.base import DEFAULT_MODEL, MODEL_SIZES
 
 
 def _subcommands() -> dict[str, argparse.ArgumentParser]:
@@ -64,8 +62,7 @@ def test_global_options_are_documented():
 
 
 def test_defaults_come_from_the_constants_not_from_prose():
-    for value in (DEFAULT_MODEL, *MODEL_SIZES, "auto", *BACKENDS,
-                  DEFAULT_ANCHOR_THRESHOLD, DEFAULT_RATE_THRESHOLD,
+    for value in (DEFAULT_ANCHOR_THRESHOLD, DEFAULT_RATE_THRESHOLD,
                   DEFAULT_CUT_AREA_THRESHOLD):
         assert str(value) in GUIDE, f"默认值 {value} 未在指南反映"
 

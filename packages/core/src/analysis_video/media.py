@@ -88,22 +88,6 @@ def extract_gray_array(path: Path, time_s: float, w: int = 200, h: int = 112) ->
         return frame.reformat(width=w, height=h, format="gray", interpolation="BICUBIC").to_ndarray()
 
 
-def load_audio_mono16k(path: Path) -> np.ndarray:
-    """STT 共用输入为 float32、单声道、16kHz ndarray。传数组而非路径，避免后端暗中调用外部 ffmpeg（例如 mlx-whisper 的 load_audio）。"""
-    resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
-    chunks: list[np.ndarray] = []
-    with av.open(str(path)) as c:
-        for frame in c.decode(audio=0):
-            for out in resampler.resample(frame):
-                chunks.append(out.to_ndarray())
-        for out in resampler.resample(None):
-            chunks.append(out.to_ndarray())
-    if not chunks:
-        return np.zeros(0, dtype=np.float32)
-    pcm = np.concatenate(chunks, axis=1).reshape(-1)
-    return pcm.astype(np.float32) / 32768.0
-
-
 def yavg(img_path: Path) -> float:
     img = Image.open(img_path).convert("L")
     return float(np.mean(np.asarray(img)))

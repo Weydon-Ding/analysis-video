@@ -8,7 +8,7 @@
 | --- | --- |
 | `workflow` | 本节：输入要求、工作循环和阅读方法 |
 | `commands` | 命令、调用形式和通用参数 |
-| `transcription` | 字幕选择、本地识别、远程 ASR 与转录缓存 |
+| `subtitles` | 字幕选择与读取缓存 |
 | `translations` | 独立译文格式、HTML 双语展示与过期检查 |
 | `frames` | 画面检测、预设、清晰度和图片预算 |
 | `outputs` | 文件布局、JSON 约定、review 和清理 |
@@ -25,7 +25,7 @@
 
 优先遵循项目的环境约定。uv 项目中的调用可写成 `uv run --locked analysis-video ...`；返回的 `next.command` 也使用同一前缀，保留原参数与标准输入。
 
-字幕转录不需要 Whisper 或模型下载。本地语音识别首次运行可能下载模型；远程语音识别会上传音频到指定服务。选择与配置见 `transcription`。
+AV 只读取已有字幕，没有可用字幕也继续分析画面。读取规则见 `subtitles`。
 
 ## 工作循环
 
@@ -34,7 +34,7 @@ analysis-video status <video>
 analysis-video analyze <video>
 ```
 
-`analyze` 顺序运行 split → transcribe → frames，自动生成 `context.md`、JSON、截图和 `report.html`。机械处理过程无需 Agent 介入。
+`analyze` 顺序运行 split → subtitles → frames，自动生成 `context.md`、JSON、截图和 `report.html`。机械处理过程无需 Agent 介入。
 
 每个视频命令返回 `next`，按其指示继续：
 

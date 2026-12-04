@@ -45,7 +45,7 @@ description: >
 
 ## 每次开始
 
-1. 运行 `analysis-video agent-guide --topic workflow`，读取当前程序的工作流程；按任务需要用 `--topic` 读取 commands（命令）、transcription（字幕与语音）、frames（取帧）、outputs（产物）或 troubleshooting（诊断）。参数和默认值以当前指南为准。
+1. 运行 `analysis-video agent-guide --topic workflow`，读取当前程序的工作流程；按任务需要用 `--topic` 读取 commands（命令）、subtitles（字幕）、frames（取帧）、outputs（产物）或 troubleshooting（诊断）。参数和默认值以当前指南为准。
 2. 运行 `analysis-video status <video>`，查看视频的处理状态和下一步。尚未分析的视频也可查询；根据返回的 `next` 继续。
 
 ## 按 next 循环，直到完成
@@ -58,7 +58,7 @@ description: >
 
 必须通过 `review` 保存报告。停在 `read` 会导致下次会话找不到分析结果，需要重新读取图片。
 
-配置字幕或语音识别时，读取 `analysis-video agent-guide --topic transcription`。
+选择字幕时，读取 `analysis-video agent-guide --topic subtitles`。没有字幕时继续分析画面，不请求外部转录。
 
 ## 图片预算
 
@@ -80,7 +80,7 @@ description: >
 - **只处理用户指定的视频。** `<video>` 是本地文件路径，工具不下载视频、不打开 URL。文件不存在时请用户提供，停止处理，不搜索相似文件代替。
 - **按退出码判断结果。** 标准输出为一个 JSON 对象；标准错误为进度日志，不用作结构化结果解析。
 - **使用 JSON 返回的绝对路径。** 可以从任意目录执行，读取返回的 `context.md`；`metadata.json` 是审计记录，无需通读。
-- **退出码 4 表示缺少本次运行所需的环境能力。** 运行不带参数的 `analysis-video doctor` 排查，报告 `error.hint` 并按项目约定处理。`doctor` 能正常运行时会列出能力并返回 0；缺少语音识别后端表现为 `available: false`，本身不算故障，因为自带字幕的视频不需要该后端。
+- **退出码 4 表示缺少本次运行所需的环境能力。** 运行不带参数的 `analysis-video doctor` 排查，报告 `error.hint` 并按项目约定处理。`doctor` 能正常运行时会列出能力并返回 0。
 """
 
 

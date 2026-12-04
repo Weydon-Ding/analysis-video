@@ -37,17 +37,16 @@
 </section>
 
 <section id="inspect">
-  <p class="kicker">可选 GUI</p><h2>人工检查画面与对白</h2>
-  <figure><img src="{{base}}/media/gui-workbench.png" loading="lazy" decoding="async" alt="GUI 的播放器、画廊、时间线、对齐检查及检测效果对比窗口。"></figure>
-  <p>GUI 读取已有结果，可人工标记重要时刻，与检测帧对比。CLI 与 GUI 独立打包，普通解析无需 Qt。</p>
+  <p class="kicker">Web 评估</p><h2>在报告里检查检测效果</h2>
+  <p>双击 report.html 即可浏览画面、放大曲线、标记重要时刻并检查漏检。标记与评估可导出 JSON，无需桌面 GUI 或本地服务。</p>
 </section>
 
 <section id="faq">
   <p class="kicker">使用前了解</p><h2>常见问题</h2>
   <details><summary>适合哪些视频？</summary><p>主要适合相对稳定的幻灯片、图解、录屏和板书。支持参数预设与可选清晰度过滤，影视及舞蹈尚无专用策略。</p></details>
-  <details><summary>需要本地语音模型吗？</summary><p>有可用字幕时无需语音后端。否则可选择本地 Whisper 或远程 ASR；详细配置统一见<a href="{{repo}}/blob/main/packages/core/src/analysis_video/guides/transcription.md">转录参考</a>。</p></details>
-  <details><summary>会上传什么内容？</summary><p>画面在本地处理；本地识别首次使用可能下载模型。显式启用远程 ASR 时，音频上传到指定服务。后续 Agent 是否发送材料到云端取决于模型配置。</p></details>
-  <details><summary>从哪里查参数？</summary><p>运行 <code>analysis-video agent-guide --topic commands</code>。其他主题包括 workflow、transcription、frames、outputs 和 troubleshooting；参数值跟随安装版本。</p></details>
+  <details><summary>需要本地语音模型吗？</summary><p>不需要。AV 只读取已有字幕，没有字幕时继续分析画面；读取规则见<a href="{{repo}}/blob/main/packages/core/src/analysis_video/guides/subtitles.md">字幕参考</a>。</p></details>
+  <details><summary>会上传什么内容？</summary><p>视频和已有字幕在本地处理；报告不上传视频或标记。后续 Agent 是否发送材料到云端取决于模型配置。</p></details>
+  <details><summary>从哪里查参数？</summary><p>运行 <code>analysis-video agent-guide --topic commands</code>。其他主题包括 workflow、subtitles、frames、outputs 和 troubleshooting；参数值跟随安装版本。</p></details>
 </section>
 
 <section id="docs">

@@ -1,6 +1,6 @@
 """state.json 保存阶段状态与幂等恢复信息，metadata.json 保存最终结果。
 
-状态文件支持超时后重跑续接，并强制先转录后抽帧。所有 JSON 使用临时文件加 os.replace 原子替换，避免中断留下半写文件使流水线无法恢复。"""
+状态文件支持超时后重跑续接，字幕缺失时仍可完成画面分析。所有 JSON 使用临时文件加 os.replace 原子替换，避免中断留下半写文件使流水线无法恢复。"""
 import json
 import os
 from datetime import datetime
@@ -45,7 +45,11 @@ def load_state(out_dir: Path) -> dict:
     p = state_path(out_dir)
     if not p.exists():
         return {"schema": STATE_SCHEMA, "stages": {}}
-    return _require_schema(p, json.loads(p.read_text(encoding="utf-8")), STATE_SCHEMA)
+    state = _require_schema(p, json.loads(p.read_text(encoding="utf-8")), STATE_SCHEMA)
+    # 旧阶段改名；只读取已有结果，不恢复语音识别能力。
+    if "transcribe" in state["stages"]:
+        state["stages"].setdefault("subtitles", state["stages"].pop("transcribe"))
+    return state
 
 
 def save_state(out_dir: Path, state: dict) -> None:
@@ -53,7 +57,7 @@ def save_state(out_dir: Path, state: dict) -> None:
     write_json_atomic(state_path(out_dir), state)
 
 
-# 分析目标路径解析与 state.json 契约放在同一处，供 CLI/GUI 共用。避免 GUI 接受分析目录而 CLI 再追加 .analysis，误报尚未分析。
+# 集中解析视频与分析目录路径，避免重复追加 .analysis。
 ANALYSIS_SUFFIX = ".analysis"
 
 
@@ -78,7 +82,7 @@ def resolve_out(video: Path, out: Path | None) -> Path:
 
 def check_video(path: Path) -> Path:
     if not path.exists():
-        # 填充结构化 details，供 GUI 用所选语言渲染；不能解析人类可读消息，否则修改措辞会破坏 GUI。
+        # 填充结构化 details，避免调用方依赖错误消息的措辞。
         raise CliError(EXIT_INPUT, "video-not-found", f"视频文件不存在：{path}",
                        details={"path": str(path)})
     # 输出 JSON、提示和状态统一使用绝对路径；源文件指纹仍由 check_source 解析实际路径。
@@ -148,16 +152,16 @@ def _subtitle_label(fp: dict | None) -> str:
 def check_subtitle_input(state: dict, subtitle: Path | None) -> str | None:
     """比较并记录外部字幕文件指纹；若已完成转录的字幕输入改变，返回原因，否则返回 None，不抛异常。
 
-只看视频指纹无法发现旁挂字幕变化；若没有字幕也须记录 None，以便以后新增字幕时触发重转录。内置字幕已包含在视频指纹内。仅与已完成的转录比较，首次运行不能误报输入发生变化。"""
+只看视频指纹无法发现旁挂字幕变化；若没有字幕也须记录 None，以便以后新增字幕时触发重新读取。内置字幕已包含在视频指纹内。仅与已完成的转录比较，首次运行不能误报输入发生变化。"""
     fp = ({"path": str(subtitle.resolve()), "size": subtitle.stat().st_size}
           if subtitle is not None else None)
     # 防御性填充 source，不依赖 check_source 的调用顺序。
     source = state.setdefault("source", {})
     prev = source.get("subtitle")
     source["subtitle"] = fp
-    if not is_done(state, "transcribe") or prev == fp:
+    if not is_done(state, "subtitles") or prev == fp:
         return None
-    return (f"转录所用字幕发生变化，已重新转录"
+    return (f"转录所用字幕发生变化，已重新读取"
             f"（之前：{_subtitle_label(prev)} → 现在：{_subtitle_label(fp)}）")
 
 

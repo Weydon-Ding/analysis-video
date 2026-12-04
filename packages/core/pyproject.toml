@@ -11,7 +11,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "UHD", email = "yoo.hwanyong@gmail.com" }]
 keywords = ["video", "video-analysis", "video-to-text", "video-to-markdown",
             "lecture", "slides", "screencast", "transcription", "speech-to-text",
-            "whisper", "scene-detection", "keyframe-extraction",
+            "subtitles", "scene-detection", "keyframe-extraction",
             "llm", "rag", "ai-agent", "multimodal", "context", "cli", "local-first"]
 # 使用 PEP 639 license 字段，不添加冲突的 License 分类器。
 classifiers = [
@@ -51,31 +51,13 @@ Issues = "https://github.com/Weydon-Ding/analysis-video/issues"
 Documentation = "https://github.com/Weydon-Ding/analysis-video/blob/main/packages/core/README.md"
 
 [project.optional-dependencies]
-# STT 可选依赖栈实测额外约 872MB，有字幕时不运行。仅有 wheel 的平台启用后端；无后端时 doctor 报告能力缺失，实际需要转录才退出 4。Windows ARM64 缺必需 OpenCV wheel，基本安装本身也不可用。
-stt = [
-    # platform_release 为 Darwin 内核版本，23 对应 macOS 14。Python 3.14 的 MLX wheel 要求 macOS 14 以上，旧系统无回退版本。原作者在 macOS 26/3.14.5/arm64、MLX 0.32、numba 0.67 上测得 small 处理 505 秒韩语视频约需 37 秒。
-    "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64' and (python_full_version < '3.14' or platform_release >= '23')",
-    # numba 下限避免解析器为兼容新版 numpy 回退到无新 Python wheel 的旧源码版。arm64 cp314 wheel 从 0.63 提供；平台标记须与 MLX 一致。
-    "numba>=0.63; sys_platform == 'darwin' and platform_machine == 'arm64' and (python_full_version < '3.14' or platform_release >= '23')",
-    # Intel Mac 的 onnxruntime wheel 已验证解析，未验证转录；Apple Silicon 由 MLX 处理。仅 macOS 的 Python 3.14 因缺 onnxruntime wheel 而排除。
-    "faster-whisper>=1.0; sys_platform == 'linux' or (sys_platform == 'darwin' and platform_machine != 'arm64' and python_full_version < '3.14') or (sys_platform == 'win32' and platform_machine != 'ARM64')",
-]
 viz = ["matplotlib>=3.9"]
-# stt-fwhisper 供显式安装 faster-whisper，包括默认走 MLX 的 Apple Silicon，便于交叉验证；其他平台重复但无害。
-stt-fwhisper = ["faster-whisper>=1.0"]
-# cuda 通过 NVIDIA pip wheel 提供运行库，仅需系统驱动。同步引入 stt，避免仅安装库而没有会加载它们的后端。
-cuda = [
-    "analysis-video[stt]",
-    "nvidia-cublas-cu12; sys_platform != 'darwin'",
-    "nvidia-cudnn-cu12>=9; sys_platform != 'darwin'",
-]
 
 [project.scripts]
 analysis-video = "analysis_video.cli:main"
 
 [dependency-groups]
-# 开发环境引用自身全部 extra，避免重复维护平台标记及版本下限，Apple Silicon 也覆盖 faster-whisper 测试。
-dev = ["analysis-video[stt,stt-fwhisper,viz]"]
+dev = ["analysis-video[viz]"]
 
 [build-system]
 requires = ["hatchling"]

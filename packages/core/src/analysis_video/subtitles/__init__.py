@@ -1,8 +1,8 @@
-"""读取 SRT/VTT/SMI 并验证其是否可作为转录。字幕优先，Whisper 为最后回退。
+"""读取 SRT/VTT/SMI 并验证其是否可作为转录。没有可用字幕时由调用方跳过对白。
 
 文件存在不代表可用：滚动累积文本可能是自动字幕，覆盖率过低可能是 forced，时间超出视频可能来自其他文件。字幕只提供对白，不生成画面检测事件。ASS/SSA 旁挂文件需独立解析器，未在此支持。
 
-Candidate、收集及 rank 统一排列旁挂和内置候选；result_from_file 共用于显式文件、旁挂文件和 split 提取轨道。这里只返回采纳判定，是否回退由调用方决定。轨道选择策略集中在字幕层，split 只枚举资源；结果模式由 stt.base 统一组装。"""
+Candidate、收集及 rank 统一排列旁挂和内置候选；result_from_file 共用于显式文件、旁挂文件和 split 提取轨道。这里只返回采纳判定，是否回退由调用方决定。轨道选择策略集中在字幕层，split 只枚举资源；结果模式由 subtitles.base 统一组装。"""
 import codecs
 import html
 import re

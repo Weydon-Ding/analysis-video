@@ -1,17 +1,12 @@
 name: release
 
-# core-v<版本>、gui-v<版本> 标签分别发布独立包，并创建同名 GitHub Release。共用一套验证，目标由标签或手工输入决定。Trusted Publishing 要为两个 PyPI 项目分别登记此仓库、release.yml 和 pypi 环境；首次发布前用 pending publisher，它不预留包名，首次上传后转为项目发布者。标签可能指向未通过 CI 的提交，发布时须重跑验证。Action 规则同 CI。
+# core-v<版本> 标签发布核心包与 GitHub Release；手动运行只验证构建。发布前重跑测试及包检查。
 
 on:
   push:
-    tags: ["core-v*", "gui-v*"]
+    tags: ["core-v*"]
   workflow_dispatch:
     inputs:
-      package:
-        description: "目标包"
-        type: choice
-        options: [core, gui]
-        default: core
       dry_run:
         description: "仅构建和检查，不上传"
         type: boolean
@@ -20,36 +15,8 @@ on:
 permissions: {}
 
 jobs:
-  target:
-    name: 确定目标
-    runs-on: ubuntu-latest
-    outputs:
-      slug: ${{ steps.pick.outputs.slug }}
-      dist: ${{ steps.pick.outputs.dist }}
-      dir: ${{ steps.pick.outputs.dir }}
-    steps:
-      - id: pick
-        env:
-          REF: ${{ github.ref_name }}
-          CHOICE: ${{ inputs.package }}
-        run: |
-          set -euo pipefail
-          # 标签运行从前缀读取，手动运行从输入读取目标。
-          slug="${CHOICE:-}"
-          [ -n "$slug" ] || slug="${REF%%-v*}"
-          case "$slug" in
-            core) dist=analysis-video;     dir=packages/core ;;
-            gui)  dist=analysis-video-gui; dir=packages/gui  ;;
-            *)
-              echo "::error::无法确定目标（ref=$REF，输入=${CHOICE:-无}）"
-              exit 1 ;;
-          esac
-          { echo "slug=$slug"; echo "dist=$dist"; echo "dir=$dir"; } >> "$GITHUB_OUTPUT"
-          echo "目标: $dist ($dir)"
-
   verify:
-    name: 验证 · ${{ needs.target.outputs.dist }}
-    needs: target
+    name: 验证 · analysis-video
     runs-on: ubuntu-latest
     permissions:
       contents: read         # 默认权限为空，仅此任务为检出开放读取
@@ -64,9 +31,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           TAG: ${{ github.ref_name }}
-          DIR: ${{ needs.target.outputs.dir }}
-          DIST: ${{ needs.target.outputs.dist }}
-          SLUG: ${{ needs.target.outputs.slug }}
+          DIR: packages/core
+          DIST: analysis-video
+          SLUG: core
         run: |
           set -euo pipefail
           declared=$(uv run --no-project --with tomli python -c \
@@ -81,76 +48,18 @@ jobs:
           python3 .github/scripts/changelog_section.py "$DIST" "$declared" >/dev/null
           echo "ok: CHANGELOG 包含 $DIST $declared 章节"
 
-      # GUI 测试需要 Qt 渲染及音频运行库。
-      - name: GUI 的 Qt 与音频运行库
-        if: needs.target.outputs.slug == 'gui'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 \
-            libdbus-1-3 libportaudio2
-
-      # GUI 样本实际转录并下载模型权重。
-      - name: GUI 模型权重缓存
-        if: needs.target.outputs.slug == 'gui'
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/huggingface
-          key: hf-tiny-${{ runner.os }}
-
       - name: 测试
         env:
-          DIR: ${{ needs.target.outputs.dir }}
+          DIR: packages/core
         run: |
           uv sync
           uv run pytest "$DIR/tests" -q
-
-      # 验证 GUI 声明的 core 版本范围确实可从索引解析。核心刚发布可能尚未传播，重试后仍失败则停止，保持先发布核心的顺序。
-      - name: 验证 GUI 所需核心可从索引解析
-        if: needs.target.outputs.slug == 'gui'
-        env:
-          GUI_PYPROJECT: ${{ github.workspace }}/packages/gui/pyproject.toml
-          TRIES: "10"
-          DELAY: "30"
-        run: |
-          set -euo pipefail
-          # 核心版本范围只从 GUI pyproject 读取，不在工作流重复维护。
-          req=$(uv run --no-project --with packaging python - "$GUI_PYPROJECT" <<'PY'
-          import sys, tomllib
-          from packaging.requirements import Requirement
-          from packaging.utils import canonicalize_name
-          with open(sys.argv[1], "rb") as fh:
-              deps = tomllib.load(fh)["project"]["dependencies"]
-          for raw in deps:
-              if canonicalize_name(Requirement(raw).name) == "analysis-video":
-                  print(raw)
-                  break
-          else:
-              sys.exit("packages/gui/pyproject.toml 的 dependencies 缺少 analysis-video")
-          PY
-          )
-          echo "GUI 所需核心: $req"
-          # 在工作区外验证，避免本地 sources 替代真实索引而误通过。
-          cd "$RUNNER_TEMP"
-          for i in $(seq 1 "$TRIES"); do
-            # refresh 忽略旧索引缓存，no-deps 只检查核心本身，no-build 要求真实 wheel，不接受仅有源码包。
-            if out=$(uv pip install --dry-run --refresh --no-deps --no-build \
-                       --python 3.12 --target "$RUNNER_TEMP/coregate" "$req" 2>&1); then
-              printf '%s\n' "$out" | grep -E '^ *\+ analysis-video' || true
-              echo "ok: 可从索引解析"
-              exit 0
-            fi
-            echo "尚不可解析（$i/$TRIES）"
-            if [ "$i" -lt "$TRIES" ]; then sleep "$DELAY"; fi
-          done
-          echo "最后一次 uv 输出:"
-          printf '%s\n' "${out:-(无)}"
-          echo "::error::$req 在 $(( TRIES * DELAY / 60 )) 分钟内仍不可从 PyPI 解析。请确认核心已先发布，且版本符合 GUI 声明；如需调整范围，请修改 GUI pyproject 并重新创建标签。"
-          exit 1
+          node --test packages/core/tests/web/*.test.cjs
 
       - name: 仓库外安装冒烟测试（仅 wheel）
         env:
-          SLUG: ${{ needs.target.outputs.slug }}
-          DIR: ${{ needs.target.outputs.dir }}
+          SLUG: core
+          DIR: packages/core
         run: |
           set -uo pipefail
           mkdir -p "$RUNNER_TEMP/smoke"
@@ -165,19 +74,10 @@ jobs:
             exit 1
           fi
           cd "$RUNNER_TEMP/smoke"
-          if [ "$SLUG" = core ]; then
-            plats="aarch64-apple-darwin x86_64-apple-darwin
-                   x86_64-manylinux_2_28 aarch64-manylinux_2_28
-                   x86_64-pc-windows-msvc"
-            # 核心分别解析基本与 stt 安装；后端是否存在由 install-smoke 单独验证。目标使用数组，避免带方括号的 extra 被 shell 当路径展开。
-            specs=(./pkg './pkg[stt]')
-          else
-            # GUI 的 Qt 提高 Linux 下限，aarch64 要求 glibc 2.31，详见 GUI README。
-            plats="aarch64-apple-darwin x86_64-apple-darwin
-                   x86_64-manylinux_2_28 aarch64-manylinux_2_31
-                   x86_64-pc-windows-msvc"
-            specs=(./pkg)
-          fi
+          plats="aarch64-apple-darwin x86_64-apple-darwin
+                 x86_64-manylinux_2_28 aarch64-manylinux_2_28
+                 x86_64-pc-windows-msvc"
+          specs=(./pkg './pkg[viz]')
           fail=0
           for spec in "${specs[@]}"; do
             for plat in $plats; do
@@ -192,7 +92,7 @@ jobs:
 
       - name: 构建
         env:
-          DIST: ${{ needs.target.outputs.dist }}
+          DIST: analysis-video
         run: |
           rm -rf dist-release
           uv build --package "$DIST" --out-dir dist-release
@@ -230,8 +130,8 @@ jobs:
           retention-days: 1
 
   publish:
-    name: 上传 PyPI · ${{ needs.target.outputs.dist }}
-    needs: [target, verify]
+    name: 上传 PyPI · analysis-video
+    needs: verify
     if: startsWith(github.ref, 'refs/tags/') && inputs.dry_run != true
     runs-on: ubuntu-latest
     environment: pypi
@@ -249,8 +149,8 @@ jobs:
 
   github-release:
     # GitHub Release 提供长期、无需登录的下载，补充会过期的 artifact。跳过 PyPI 发布时也跳过此任务。
-    name: GitHub 发布 · ${{ needs.target.outputs.dist }}
-    needs: [target, publish]
+    name: GitHub 发布 · analysis-video
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: write        # 仅此任务创建 Release
@@ -264,8 +164,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          DIST: ${{ needs.target.outputs.dist }}
-          SLUG: ${{ needs.target.outputs.slug }}
+          DIST: analysis-video
+          SLUG: core
         run: |
           set -euo pipefail
           # verify 已验证标签与包版本一致。
@@ -278,12 +178,10 @@ jobs:
             python3 .github/scripts/changelog_section.py "$DIST" "$version" \
               || echo "更新记录请参阅仓库 CHANGELOG.md。"
           } > "$notes"
-          # 标题包含包名以区分两类标签；Latest 仅用于核心 CLI，避免 GUI 发布覆盖项目主要入口。
-          if [ "$SLUG" = core ]; then latest=true; else latest=false; fi
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "$DIST $version" \
             --notes-file "$notes" \
-            --latest="$latest" \
+            --latest=true \
             --verify-tag \
             dist-release/*

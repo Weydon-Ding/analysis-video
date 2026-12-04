@@ -46,7 +46,7 @@ def find_section(text: str, dist: str, version: str) -> tuple[str, str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("dist", help="发行包名称（analysis-video 或 analysis-video-gui）")
+    ap.add_argument("dist", help="发行包名称（analysis-video）")
     ap.add_argument("version", help="版本（例如：0.1.0）")
     ap.add_argument("--changelog", type=Path, default=DEFAULT_CHANGELOG)
     args = ap.parse_args()

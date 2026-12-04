@@ -6,7 +6,7 @@
 
 增加文字会降低 SSIM，却提高 anchor；增大字号也会增大切换面积。因此使用分散排列的小字（BOARD_NOTES：28/26px，共 12 行），每帧只写一个字符（BOARD_CPF=1）。不绘制光标：其移动会同时改变新旧位置，曾使面积由 0.00087 增至 0.00217，造成误切。期望结果为 5 个画面、6 张图，只有板书画面保留两张。
 
-音轨保持静音，但保留音轨以覆盖正常 split/transcribe 流程，避免播放演示或测试时发出声音。不使用随机数、当前时间、区域设置或系统字体；同一机器重复生成的 MP4/SRT 经 SHA256 验证一致。跨机器仅保证内容一致，不保证二进制一致，因为 Pillow 字体或 libx264 构建可能不同。
+音轨保持静音，但保留音轨以覆盖正常 split/subtitles 流程，避免播放演示或测试时发出声音。不使用随机数、当前时间、区域设置或系统字体；同一机器重复生成的 MP4/SRT 经 SHA256 验证一致。跨机器仅保证内容一致，不保证二进制一致，因为 Pillow 字体或 libx264 构建可能不同。
 
 用法：uv run python examples/make_demo_video.py；随后分析 docs/media/demo-pipeline.mp4。"""
 import argparse
@@ -27,14 +27,14 @@ SAMPLE_RATE = 48000
 # 幻灯片起始时间（秒）；最后一个值表示视频结束。
 CUTS = [0.0, 5.0, 10.0, 29.0, 35.0, 41.0]
 
-# 板书幻灯片（CUTS 索引 2，10~29 秒）逐字显示的文字，格式为（head/body，文本）。内容介绍 split→transcribe→frames 及每个画面两种状态；cut、drift、burst 分别对应 cut_area、anchor_diff、inst_diff。
+# 板书幻灯片（CUTS 索引 2，10~29 秒）逐字显示的文字，格式为（head/body，文本）。内容介绍 split→subtitles→frames 及每个画面两种状态；cut、drift、burst 分别对应 cut_area、anchor_diff、inst_diff。
 BOARD_NOTES = [
     ("head", "split"),
-    ("body", "audio out, video out"),
+    ("body", "video and subtitle tracks"),
     ("body", "nothing is decided here"),
-    ("head", "transcribe"),
-    ("body", "subtitles first"),
-    ("body", "speech only if there are none"),
+    ("head", "subtitles"),
+    ("body", "read existing subtitles"),
+    ("body", "skip dialogue if there are none"),
     ("head", "frames"),
     ("body", "three signals: a cut, a drift, a burst"),
     ("body", "their union is the list of events"),
@@ -160,7 +160,7 @@ def render(state: tuple) -> Image.Image:
     return img
 
 
-# 字幕条目为（开始、结束、文本），以讲解对白描述屏幕内容。字幕选择流程会直接采用这些字幕，不运行 Whisper。
+# 字幕条目为（开始、结束、文本），以讲解对白描述屏幕内容。字幕选择流程会直接采用这些字幕，不识别语音。
 CUES = [
     (0.4, 2.7, "This clip was drawn by a script, so it is free to share."),
     (2.9, 4.8, "It shows what analysis-video pulls out of a lecture."),
@@ -250,7 +250,7 @@ def main() -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     video = args.out / f"{args.name}.mp4"
-    # 字幕与视频放在同一目录并使用相同文件名主体，使 sidecar_candidates 能找到它并跳过 Whisper。
+    # 字幕与视频放在同一目录并使用相同文件名主体，使 sidecar_candidates 能找到它。
     srt = args.out / f"{args.name}.en.srt"
 
     encode(video)

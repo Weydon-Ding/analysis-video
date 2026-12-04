@@ -29,7 +29,7 @@ REPO = tomllib.loads((ROOT / "packages/core/pyproject.toml").read_text("utf-8"))
 INSTALL = f"{REPO}/blob/main/docs/INSTALLATION.md"
 
 # 正文图片以 docs 为唯一来源，构建时复制，避免 README 与网页各维护一份。
-MEDIA = ("context-example.png", "gui-timeline.png", "gui-workbench.png", "og-card.png",
+MEDIA = ("context-example.png", "og-card.png",
          "loop-en.svg", "loop-zh.svg", "pipeline-en.svg", "pipeline-zh.svg")
 
 STRINGS = {
@@ -39,7 +39,7 @@ STRINGS = {
         "title": "analysis-video — 将视频变为 AI 可读的上下文",
         "description": (
             "将教学和录屏视频转为 LLM 可读的 Markdown，按画面对齐关键帧、时间与对白。"
-            "支持字幕、本地识别和远程 ASR，自动生成 HTML 查看页。"
+            "读取已有字幕，无字幕时继续画面分析，自动生成 HTML 查看页。"
         ),
         "og_image_alt": (
             "analysis-video — 将视频变为 AI 可读的上下文。"
@@ -47,13 +47,12 @@ STRINGS = {
         ),
         "nav_label": "项目链接",
         "footer_note": (
-            "analysis-video 是开源命令行工具，只读取本地文件，"
-            "显式启用远程 ASR 时会上传音频到指定服务。"
+            "analysis-video 是开源命令行工具，只读取本地视频与已有字幕。"
         ),
         "app_description": (
             "将教学、录屏与幻灯片视频转为 LLM 可读 Markdown 的命令行工具。"
             "包括按画面变化选取的关键帧、各画面持续时间，"
-            "以及对齐的对白，另提供用户 HTML 查看页。可使用字幕、本地语音识别或远程 ASR。"
+            "以及对齐的对白，另提供用户 HTML 查看页。读取已有字幕，无字幕时继续分析画面。"
         ),
     },
 }

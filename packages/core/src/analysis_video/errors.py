@@ -8,7 +8,7 @@ EXIT_OK = 0        # 成功。
 EXIT_INTERNAL = 1  # 内部错误：程序缺陷或意外失败。
 EXIT_INPUT = 2     # 输入或参数错误，例如文件缺失、未知选项、无效区间。
 EXIT_ORDER = 3     # 阶段顺序错误：前置阶段未完成，强制串行执行。
-# 当前操作需要的依赖或环境缺失。可选 STT、matplotlib 未安装本身不是错误，doctor 会正常报告能力并退出 0。仅在需要语音转录却无后端、模型下载失败、请求图表却无 matplotlib，或 doctor 发现必需模块缺失时使用此退出码。
+# 当前操作所需依赖缺失，例如请求图表时缺少 matplotlib，或 doctor 发现必需模块缺失。
 EXIT_DEPS = 4
 
 

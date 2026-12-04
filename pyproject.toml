@@ -1,21 +1,13 @@
 [tool.uv.workspace]
-members = ["packages/*"]
+members = ["packages/core"]
 
 [dependency-groups]
-# pyyaml 解析并验证 Skill 的 YAML 头部，须显式依赖，不能依赖 STT 间接安装。
+# pyyaml 用于解析并验证 Skill 的 YAML 头部。
 dev = ["pytest>=8.0", "pyyaml>=6"]
 
 [tool.pytest.ini_options]
-testpaths = ["packages/gui/tests", "packages/core/tests"]
-# 使用 importlib 以路径区分 core/gui 中同名测试，避免整个工作区运行 pytest 时出现 import file mismatch。
+testpaths = ["packages/core/tests"]
 addopts = "--import-mode=importlib"
 
-[tool.uv]
-override-dependencies = [
-    # 开发环境排除未使用的 torch；覆盖仅作用于 uv workspace，普通 pip 安装仍遵循上游依赖。
-    "torch; sys_platform == 'never'",
-]
-
-# 此表须位于 tool.uv 直接键之后。GUI 工作区 core 来源只在根目录声明，不能放入成员，否则工作区外安装会寻找不存在的 workspace。
 [tool.uv.sources]
 analysis-video = { workspace = true }

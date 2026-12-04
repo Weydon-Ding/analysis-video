@@ -1,24 +1,22 @@
 ## 命令参考
 
-下列调用形式覆盖所有子命令与参数。通用参数见本节末尾；转录参数详细语义见 `transcription`，检测参数见 `frames`。未知参数返回输入错误，不会被忽略。
+下列调用形式覆盖所有子命令与参数。通用参数见本节末尾；字幕参数详细语义见 `subtitles`，检测参数见 `frames`。未知参数返回输入错误，不会被忽略。
 
 ### analyze — 执行解析流水线
 
 ```text
 analysis-video analyze <video> [--out DIR]
     [--transcript PATH] [--sub-lang CODE] [--no-subtitles]
-    [--model SIZE] [--stt-backend NAME] [--language CODE]
-    [--asr-url URL] [--asr-timeout SECONDS]
     [--range A-B ...] [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
     [--sharpness-threshold F] [--dedup-threshold PERCENT]
     [--dedup-window FRAMES] [--video-type TYPE]
-    [--until split|transcribe|frames]
+    [--until split|subtitles|frames]
 ```
 
-`--until` 决定停止阶段：`split` 生成视频资源与字幕轨；`transcribe` 生成转录；默认 `frames` 生成画面材料和 HTML。随后按 `next` 读取材料、保存 review。
+`--until` 决定停止阶段：`split` 生成视频资源与字幕轨；`subtitles` 读取字幕；默认 `frames` 生成画面材料和 HTML。随后按 `next` 读取材料、保存 review。
 
-已完成的转录会复用，改变 `--model`、后端或服务地址不会强制重识别。此命令没有 `--force`；需重新转录时，先执行 `transcribe --force`，再运行 `analyze`。字幕输入变化触发的自动重转录规则见 `transcription`。
+已有对白会复用。此命令没有 `--force`；需重新读取字幕时，先执行 `subtitles --force`，再运行 `analyze`。字幕缓存规则见 `subtitles`。
 
 ### split — 分离视频资源与字幕
 
@@ -26,19 +24,18 @@ analysis-video analyze <video> [--out DIR]
 analysis-video split <video> [--out DIR]
 ```
 
-将视频流无重编码复制到 `video.mkv`，可用文字字幕轨提取到 `subs/track<n>.srt`。不产生常驻 `audio.wav`；语音后端在需要时解码原视频，远程后端使用临时 WAV。
+将视频流无重编码复制到 `video.mkv`，可用文字字幕轨提取到 `subs/track<n>.srt`。不提取音频文件，不执行语音识别。
 
 返回 `has_audio` 表示原视频是否有音轨，不代表是否写了音频文件。`subtitles` 列出发现的字幕轨；跳过的图像字幕、强制字幕轨保留 `skipped` 原因。
 
-### transcribe — 生成转录
+### subtitles — 读取已有字幕
 
 ```text
-analysis-video transcribe <video> [--out DIR] [--transcript PATH]
-    [--sub-lang CODE] [--no-subtitles] [--model SIZE] [--stt-backend NAME]
-    [--asr-url URL] [--asr-timeout SECONDS] [--language CODE] [--force]
+analysis-video subtitles <video> [--out DIR] [--transcript PATH]
+    [--sub-lang CODE] [--no-subtitles] [--force]
 ```
 
-必要时先执行 split。优先使用字幕，再使用语音后端，结果写入 `transcript.json`。`--force` 强制重做；实际写入新转录后会取消 frames 的完成标记，但保留旧产物，需继续运行 `frames` 或 `analyze`。
+必要时先执行 split。读取已有字幕，结果写入 `transcript.json`；没有可用字幕时写入空对白。`--force` 强制重做；实际写入新转录后会取消 frames 的完成标记，但保留旧产物，需继续运行 `frames` 或 `analyze`。
 
 ### frames — 检测、取帧和材料导出
 
@@ -49,7 +46,7 @@ analysis-video frames <video> [--out DIR] [--range A-B ...]
     [--dedup-threshold PERCENT] [--dedup-window FRAMES] [--video-type TYPE]
 ```
 
-要求 transcribe 已完成。重建目标单元，复用检测信号缓存；`requested/` 中的手动补帧保留，重新计算它们与对白的对应关系。自动生成 HTML。review 文件位于单元目录之外，不会被删除，是否过期由材料指纹决定。
+要求 split 已完成；未读取字幕时自动读取，无可用字幕也继续处理。重建目标单元，复用检测信号缓存；`requested/` 中的手动补帧保留，重新计算它们与对白的对应关系。自动生成 HTML。review 文件位于单元目录之外，不会被删除，是否过期由材料指纹决定。
 
 ### frame — 按需补帧
 
@@ -117,7 +114,7 @@ analysis-video status <video> [--out DIR]
 analysis-video doctor
 ```
 
-不接受视频路径或其他参数。报告必需库、可选能力、本地后端和默认模型缓存情况。远程 ASR 仅检查配置，不连接服务。没有语音后端不一定是错误：有字幕的视频无需后端。字段与异常处理见 `troubleshooting`。
+不接受视频路径或其他参数。报告必需库和可视化能力。字段与异常处理见 `troubleshooting`。
 
 ### agent-guide — 阅读本指南
 
@@ -125,7 +122,7 @@ analysis-video doctor
 analysis-video agent-guide [--topic TOPIC]
 ```
 
-输出 Markdown，默认 `all`。`--topic` 可选 `workflow`、`commands`、`transcription`、`translations`、`frames`、`outputs`、`troubleshooting`、`all`。参数默认值随程序常量生成，优先以安装版本的输出为准。
+输出 Markdown，默认 `all`。`--topic` 可选 `workflow`、`commands`、`subtitles`、`translations`、`frames`、`outputs`、`troubleshooting`、`all`。参数默认值随程序常量生成，优先以安装版本的输出为准。
 
 ### install-skill — 生成 Agent 入口
 

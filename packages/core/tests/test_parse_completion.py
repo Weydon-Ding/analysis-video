@@ -10,7 +10,7 @@ from analysis_video import budget, cli, manifest, review
 
 def completed(tmp_path):
     state = manifest.load_state(tmp_path)
-    for stage in ("split", "transcribe", "frames"):
+    for stage in ("split", "subtitles", "frames"):
         manifest.mark_done(state, stage, {})
     manifest.save_state(tmp_path, state)
     entries = [{"name": "full", "range": None}, {"name": "clip", "range": [10, 20]}]
@@ -83,7 +83,7 @@ def test_stale_html_requests_export_without_reparsing(tmp_path):
 def test_invalidated_stage_requires_parsing_even_if_materials_remain(tmp_path):
     video = completed(tmp_path)
     state = manifest.load_state(tmp_path)
-    manifest.invalidate_stage(state, "transcribe")
+    manifest.invalidate_stage(state, "subtitles")
     manifest.save_state(tmp_path, state)
     result = cli.next_step(video, tmp_path)
     assert result["do"] == "run" and "analyze" in result["command"]

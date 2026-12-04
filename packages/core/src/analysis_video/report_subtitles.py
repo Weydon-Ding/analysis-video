@@ -9,7 +9,7 @@ from pathlib import Path
 import av
 
 from . import split
-from .stt import subtitles
+from . import subtitles
 
 
 def to_vtt(cues: list[dict], *, offset: float = 0) -> str:
@@ -44,6 +44,8 @@ def load(unit: Path, video: Path) -> tuple[list[dict], list[str]]:
     if state.is_file():
         try:
             data = json.loads(state.read_text(encoding="utf-8-sig"))
+            if data.get("subtitles_disabled"):
+                return [], []
             entries = data.get("stages", {}).get("split", {}).get("outputs", {}).get("subtitles", [])
         except (OSError, ValueError, AttributeError):
             warnings.append("无法读取已提取字幕清单，尝试从原视频读取")

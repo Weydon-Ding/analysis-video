@@ -2,8 +2,8 @@
 from pathlib import Path
 
 import pytest
-from analysis_video.stt import base
-from analysis_video.stt import subtitles as sub
+from analysis_video.subtitles import base
+from analysis_video import subtitles as sub
 
 
 def _srt(n=6, step=5.0, length=4.0, body="\ub300\uc0ac {i}"):
@@ -420,10 +420,10 @@ def test_result_carries_the_encoding_and_parser_notes(tmp_path):
 
 
 def test_source_is_assembled_by_the_shared_builder():
-    """source 仅由 stt.base 组装，避免不同来源字段漂移。"""
+    """source 仅由 subtitles.base 组装，避免不同来源字段漂移。"""
     cues, _ = sub.parse(_srt(), "srt")
     result, _ = sub.result_from_cues(cues, 60.0, kind="sidecar", fmt="srt")
-    assert set(result["source"]) == set(base.build_source("whisper"))
+    assert set(result["source"]) == set(base.build_source("none"))
     assert not hasattr(sub, "make_source"), "重复维护了 base.build_source"
     assert not hasattr(sub, "SOURCE_KINDS"), "重复维护了 base.SOURCE_KINDS"
     with pytest.raises(ValueError):

@@ -121,7 +121,7 @@ def render(out_dir: Path, title: str, unit_dir: Path | None = None) -> Path:
     words = transcript.get("words", [])
     if words:
         ax_a.eventplot([w["start"] for w in words], lineoffsets=0.5, linelengths=0.8,
-                       color="#888888", lw=0.4, label=f"STT 词语（{len(words)} 个）")
+                       color="#888888", lw=0.4, label=f"历史词级对白（{len(words)} 个）")
     for r in records:
         if r["status"] == "accepted":
             ax_a.axvline(r["time"], color="crimson", lw=0.8, alpha=0.5)

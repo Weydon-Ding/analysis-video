@@ -1,6 +1,6 @@
 """拆分源视频为分析资源：video.mkv 为无声视频流复制；subs/track{n}.srt 为容器内文本字幕候选。视频仅重封装，不重新编码。
 
-不生成中间 audio.wav：STT 可直接从原容器提取同样的数组，有字幕时音频甚至不会被读取。split 只记录 has_audio，避免混淆不存在音轨和未提取音频。
+只分离视频流和文字字幕，不提取或识别音频。
 
 在 split 枚举所有字幕资源并记录原因，转录阶段统一决定采纳或拒绝，便于事后解释回退。字幕时间只用于对白，不作为视觉检测事件，避免文字选点干扰画面变化标准。"""
 import re
@@ -10,8 +10,8 @@ from typing import NamedTuple
 import av
 from av.codec.codec import UnknownCodecError
 
-# 字幕标记与实体清理由 stt.subtitles 统一负责，保证内置和旁挂字幕规则一致。依赖单向 split → stt，不产生循环。
-from .stt.subtitles import clean_text
+# 字幕标记与实体清理由 stt.subtitles 统一负责，保证内置和旁挂字幕规则一致。依赖单向 split → subtitles，不产生循环。
+from .subtitles import clean_text
 
 # 字幕路径为 out_dir/subs/track{流索引}.srt，使用容器流索引而非枚举序号，与 source.track 一致，便于追溯。
 SUBS_DIRNAME = "subs"
@@ -87,7 +87,7 @@ def extract_subtitles(video_path: Path, out_dir: Path) -> list[dict]:
 
 每项含 track 容器流索引、codec、language（und 归一为 None）、title、default、forced、hearing_impaired、path（SRT 绝对路径或 None）、format、n_cues、skipped（中文原因或 None）、notes（中文提取备注）及 timeline_start（容器起点秒数，供播放器对齐）。
 
-布尔标记表示容器声明的事实，notes 记录提取事件；不能用重复文字代替事实字段。未提取轨道也必须保留原因，便于解释为何回退 Whisper。所有值须可 JSON 序列化。"""
+布尔标记表示容器声明的事实，notes 记录提取事件；不能用重复文字代替事实字段。未提取轨道也必须保留原因，便于解释为何跳过字幕。所有值须可 JSON 序列化。"""
     with av.open(str(video_path)) as probe:
         entries = [_describe_track(s) for s in probe.streams.subtitles]
         for entry in entries:

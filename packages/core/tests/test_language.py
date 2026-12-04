@@ -1,13 +1,12 @@
-"""测试字幕与音频语言参数分离、系统语言确定性、ko/kor 等价及语言不匹配报告；核心不翻译原文。"""
+"""测试字幕语言参数、系统语言确定性、ko/kor 等价及语言不匹配报告；核心不翻译原文。"""
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from analysis_video import cli, manifest
-from analysis_video.stt import lang
-from analysis_video.stt import subtitles as sub
-from analysis_video.stt.base import build_result, build_source, mark_target_language
+from analysis_video.subtitles import lang
+from analysis_video import subtitles as sub
+from analysis_video.subtitles.base import build_result, build_source, mark_target_language
 
 LOCALE_VARS = ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE")
 
@@ -102,48 +101,14 @@ def test_a_mismatch_only_costs_a_rank(tmp_path):
     assert [c.path.name for c in ranked] == ["lecture.ko.srt"]
 
 
-# Whisper 检测语言。
-def test_the_mlx_backend_records_the_detected_language(monkeypatch):
-    mlx_whisper = pytest.importorskip("mlx_whisper")
-    from analysis_video.stt import backend_mlx
-
-    monkeypatch.setattr(mlx_whisper, "transcribe", lambda *a, **k: {
-        "text": "hello", "language": "en",
-        "segments": [{"start": 0.0, "end": 1.0, "text": "hello", "words": []}]})
-
-    result = backend_mlx.transcribe(audio=None, model_size="tiny")
-
-    assert result["source"]["language"] == "en"
-
-
-def test_the_faster_whisper_backend_records_the_detected_language(monkeypatch):
-    pytest.importorskip("faster_whisper")
-    from analysis_video.stt import backend_fwhisper
-
-    class _Model:
-        def __init__(self, *a, **k):
-            pass
-
-        def transcribe(self, audio, **kw):
-            segment = SimpleNamespace(start=0.0, end=1.0, text=" hello", words=[])
-            # 语言检测在生成分段前完成，结果保存在 info。
-            return iter([segment]), SimpleNamespace(language="en")
-
-    monkeypatch.setattr("faster_whisper.WhisperModel", _Model)
-
-    result = backend_fwhisper.transcribe(audio=None, model_size="tiny", device="cpu")
-
-    assert result["source"]["language"] == "en"
-
-
 # 目标语言及不匹配报告。
-def _whisper_result(language: str | None) -> dict:
-    return build_result("hello", [], [], backend="mlx", device="metal", model="tiny",
-                        source=build_source("whisper", language=language))
+def _subtitle_result(language: str | None) -> dict:
+    return build_result("hello", [], [], backend="subtitle", device="none", model="srt",
+                        source=build_source("sidecar", language=language))
 
 
 def test_a_different_language_is_stated_not_translated():
-    result = _whisper_result("en")
+    result = _subtitle_result("en")
 
     assert mark_target_language(result, "ko") is True
     source = result["source"]
@@ -157,7 +122,7 @@ def test_a_different_language_is_stated_not_translated():
     (None, "ko"),         # 未知字幕语言不能被认定为不匹配。
 ])
 def test_silence_when_there_is_nothing_to_report(found, target):
-    result = _whisper_result(found)
+    result = _subtitle_result(found)
 
     assert mark_target_language(result, target) is False
     assert result["source"]["notes"] == []
@@ -197,13 +162,13 @@ def _track(out_dir: Path, index: int, language: str | None, *, default: bool) ->
             "skipped": None, "notes": []}
 
 
-def test_sub_lang_picks_the_subtitle_and_language_does_not(tmp_path, monkeypatch):
-    """--language 是语音提示，--sub-lang 控制字幕选择，二者不能混用。"""
+def test_sub_lang_picks_the_subtitle(tmp_path, monkeypatch):
+    """--sub-lang 控制字幕选择。"""
     video, out_dir = _ready(tmp_path, monkeypatch)
     for name in ("lecture.ko.srt", "lecture.en.srt"):
         (tmp_path / name).write_text(_srt(), encoding="utf-8")
 
-    result = cli.run_transcribe(video, out_dir, None, None, "en", sub_lang="ko")
+    result = cli.run_subtitles(video, out_dir, sub_lang="ko")
 
     assert result["source_path"] == str(tmp_path / "lecture.ko.srt")
     assert result["language"] == "ko"
@@ -217,7 +182,7 @@ def test_the_locale_decides_when_the_flag_is_absent_and_it_is_recorded(
     for name in ("lecture.ko.srt", "lecture.en.srt"):
         (tmp_path / name).write_text(_srt(), encoding="utf-8")
 
-    result = cli.run_transcribe(video, out_dir, None, None, None)
+    result = cli.run_subtitles(video, out_dir)
 
     assert result["source_path"] == str(tmp_path / "lecture.en.srt")
     assert result["target_language"] == "en"
@@ -235,7 +200,7 @@ def test_an_embedded_track_is_chosen_by_the_same_language_rule(tmp_path, monkeyp
     state["stages"]["split"]["outputs"]["subtitles"] = tracks
     manifest.save_state(out_dir, state)
 
-    result = cli.run_transcribe(video, out_dir, None, None, None, sub_lang="ko")
+    result = cli.run_subtitles(video, out_dir, sub_lang="ko")
 
     transcript = json.loads((out_dir / "transcript.json").read_text(encoding="utf-8"))
     assert transcript["source"]["track"] == 1
@@ -243,16 +208,13 @@ def test_an_embedded_track_is_chosen_by_the_same_language_rule(tmp_path, monkeyp
     assert result["language_mismatch"] is False        # kor 与 ko 等价。
 
 
-def test_the_whisper_language_reaches_the_result_and_the_mismatch_is_flagged(
+def test_the_subtitle_language_reaches_the_result_and_the_mismatch_is_flagged(
         tmp_path, monkeypatch):
-    """语音识别必须记录实际检测语言，不能留空。"""
+    """有实际语言信息时应报告不匹配，未知语言另有测试覆盖。"""
     video, out_dir = _ready(tmp_path, monkeypatch)
-    monkeypatch.setattr(cli.stt, "resolve_backend",
-                        lambda _b, notes=None: "mlx")
-    monkeypatch.setattr(cli.stt, "transcribe_audio",
-                        lambda *a, **k: _whisper_result("en"))
+    (tmp_path / "lecture.en.srt").write_text(_srt(), encoding="utf-8")
 
-    result = cli.run_transcribe(video, out_dir, None, None, None, sub_lang="ko")
+    result = cli.run_subtitles(video, out_dir, sub_lang="ko")
 
     assert (result["language"], result["target_language"]) == ("en", "ko")
     assert result["language_mismatch"] is True
@@ -264,11 +226,11 @@ def test_reopening_with_another_sub_lang_says_what_you_got(tmp_path, monkeypatch
     """复用时仅对显式不同语言请求提示；没有请求时不因系统默认变化反复警告。"""
     video, out_dir = _ready(tmp_path, monkeypatch)
     (tmp_path / "lecture.ko.srt").write_text(_srt(), encoding="utf-8")
-    cli.run_transcribe(video, out_dir, None, None, None, sub_lang="ko")
+    cli.run_subtitles(video, out_dir, sub_lang="ko")
 
-    assert "note" not in cli.run_transcribe(video, out_dir, None, None, None)
+    assert "note" not in cli.run_subtitles(video, out_dir)
 
-    again = cli.run_transcribe(video, out_dir, None, None, None, sub_lang="ja")
+    again = cli.run_subtitles(video, out_dir, sub_lang="ja")
     assert again["skipped"] is True
     assert "ko" in again["note"] and "ja" in again["note"]
     assert (again["target_language"], again["language_mismatch"]) == ("ja", True)
@@ -281,14 +243,14 @@ def test_a_blank_flag_is_not_a_request(tmp_path, monkeypatch, blank):
     video, out_dir = _ready(tmp_path, monkeypatch)
     (tmp_path / "lecture.ko.srt").write_text(_srt(), encoding="utf-8")
 
-    result = cli.run_transcribe(video, out_dir, None, None, None, sub_lang=blank)
+    result = cli.run_subtitles(video, out_dir, sub_lang=blank)
 
     assert result["target_language"] == "en"
     notes = json.loads((out_dir / "transcript.json").read_text(
         encoding="utf-8"))["source"]["notes"]
     assert any("系统区域设置" in n and "'en'" in n for n in notes), notes
 
-    again = cli.run_transcribe(video, out_dir, None, None, None, sub_lang=blank)
+    again = cli.run_subtitles(video, out_dir, sub_lang=blank)
     assert again["skipped"] is True and again["language_mismatch"] is True
     assert "note" not in again, "不对未指定的语言发出警告"
 
@@ -297,20 +259,21 @@ def test_a_reused_transcript_answers_this_call_not_the_last_one(tmp_path, monkey
     """状态中保存的是当时请求，不能把旧不匹配结论当作当前运行结果。"""
     video, out_dir = _ready(tmp_path, monkeypatch)
     (tmp_path / "lecture.ko.srt").write_text(_srt(), encoding="utf-8")
-    stale = cli.run_transcribe(video, out_dir, None, None, None, sub_lang="ja")
+    stale = cli.run_subtitles(video, out_dir, sub_lang="ja")
     assert stale["language_mismatch"] is True   # 保存转录时的状态。
 
-    result = cli.run_transcribe(video, out_dir, None, None, None, sub_lang="ko")
+    result = cli.run_subtitles(video, out_dir, sub_lang="ko")
 
     assert result["skipped"] is True
     assert (result["target_language"], result["language_mismatch"]) == ("ko", False)
     assert "note" not in result
 
 
-@pytest.mark.parametrize("command", ["analyze", "transcribe"])
-def test_both_commands_take_the_flag_and_keep_the_two_roles_apart(command):
+@pytest.mark.parametrize("command", ["analyze", "subtitles"])
+def test_both_commands_accept_the_subtitle_language(command):
     args = cli.build_parser().parse_args(
-        [command, "v.mkv", "--sub-lang", "ko", "--language", "en"])
+        [command, "v.mkv", "--sub-lang", "ko"])
 
-    assert (args.sub_lang, args.language) == ("ko", "en")
+    assert args.sub_lang == "ko"
+    assert not hasattr(args, "language")
     assert cli.build_parser().parse_args([command, "v.mkv"]).sub_lang is None

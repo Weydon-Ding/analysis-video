@@ -6,23 +6,13 @@ from .presets import guide_table
 from .frames import (DEFAULT_ANCHOR_THRESHOLD, DEFAULT_CUT_AREA_THRESHOLD,
                      DEFAULT_RATE_THRESHOLD, RECOMMENDED_CUT_AREA_THRESHOLD)
 from .review import MAX_BYTES as REVIEW_MAX_BYTES
-from .stt import BACKENDS, STT_EXTRA, STT_REQUIREMENT
-from .stt.backend_asr import DEFAULT_TIMEOUT as ASR_TIMEOUT
-from .stt.base import DEFAULT_MODEL, MODEL_SIZES
-from .stt.subtitles import MAX_ROLLUP, MIN_COVERAGE, MIN_CUES
+from .subtitles import MAX_ROLLUP, MIN_COVERAGE, MIN_CUES
 
-TOPICS = ("workflow", "commands", "transcription", "translations",
+TOPICS = ("workflow", "commands", "subtitles", "translations",
           "frames", "outputs", "troubleshooting")
 
 _VALUES = {
     "@VIDEO_PRESETS@": guide_table(),
-    "@MODELS@": " | ".join(f"`{m}`" for m in MODEL_SIZES),
-    "@MODEL_DEFAULT@": f"`{DEFAULT_MODEL}`",
-    "@BACKENDS@": " | ".join(f"`{b}`" for b in ("auto", *BACKENDS)),
-    # 可选依赖名称以 stt 模块为唯一来源，使 CLI 错误提示与指南中的安装方式保持一致。
-    "@STT_EXTRA@": STT_EXTRA,
-    "@STT_REQUIREMENT@": STT_REQUIREMENT,
-    "@ASR_TIMEOUT@": f"{ASR_TIMEOUT:g}",
     "@ANCHOR@": f"`{DEFAULT_ANCHOR_THRESHOLD}`",
     "@RATE@": f"`{DEFAULT_RATE_THRESHOLD}`",
     "@CUT@": f"`{DEFAULT_CUT_AREA_THRESHOLD}`",

@@ -129,3 +129,15 @@ def test_track_decode_failure_is_nonfatal(tmp_path, monkeypatch):
     monkeypatch.setattr(split, "_decode_cues", fail)
     tracks, warnings = report.load(tmp_path, video)
     assert tracks == [] and "损坏字幕" in warnings[0]
+
+
+def test_ignored_subtitles_are_not_loaded_for_the_player(tmp_path, monkeypatch):
+    root = tmp_path / "analysis"
+    root.mkdir()
+    (root / "state.json").write_text('{"subtitles_disabled": true}', encoding="utf-8")
+    video = tmp_path / "video.mkv"
+    video.touch()
+    def forbidden(*args, **kwargs):
+        raise AssertionError("忽略字幕时不应读取视频字幕轨")
+    monkeypatch.setattr(report.av, "open", forbidden)
+    assert report.load(root, video) == ([], [])

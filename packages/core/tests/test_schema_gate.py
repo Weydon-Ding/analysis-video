@@ -42,7 +42,7 @@ def _old_state(video: Path, out_dir: Path, schema: str | None) -> dict:
 
 
 # ─── state.json ──────────────────────────────────────────────────────────
-@pytest.mark.parametrize("command", ["status", "transcribe", "frames"])
+@pytest.mark.parametrize("command", ["status", "subtitles", "frames"])
 def test_an_old_state_is_refused_at_the_door(tmp_path, capsys, command):
     """所有入口都由 load_state 统一拒绝旧格式。"""
     video, out_dir = _analysis_dir(tmp_path)
@@ -61,7 +61,7 @@ def test_the_refusal_tells_the_caller_what_to_do_next(tmp_path, capsys):
     video, out_dir = _analysis_dir(tmp_path)
     _write_state(out_dir, _old_state(video, out_dir, OLD_STATE_SCHEMA))
 
-    _code, payload = _run(["transcribe", str(video), "--out", str(out_dir)], capsys)
+    _code, payload = _run(["subtitles", str(video), "--out", str(out_dir)], capsys)
 
     hint = payload["error"]["hint"]
     assert "--out" in hint and "删除" in hint

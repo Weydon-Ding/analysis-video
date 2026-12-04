@@ -6,8 +6,9 @@
 
 ## 能做什么
 
-- 优先读取外置或内嵌字幕，无可用字幕时使用本地 Whisper 或远程 Whisper ASR。
+- 读取外置或内嵌字幕；没有可用字幕时继续分析画面。
 - 按画面变化提取候选帧，保留初始画面与逐步完成的板书，支持动态人物等类型预设、可选清晰度过滤、滑动窗口去重和指定时间补帧。
+- HTML 提供人工标记、漏检评估和曲线缩放；无需桌面 GUI 或本地服务。
 - 自动导出 `context.md`、JSON、截图和 `report.html`，支持分段处理、恢复与清理。
 - HTML 可读取独立译文并以双语展示；译文由后续 Agent 生成，见[翻译参考](packages/core/src/analysis_video/guides/translations.md)。
 - HTML 右侧支持章节／画面导航，优先读取视频自带章节，也可使用独立 chapters.json。
@@ -28,7 +29,7 @@ uv run --locked analysis-video install-skill --dir ./.claude/skills
 uv run --locked analysis-video analyze lecture.mp4
 ```
 
-恢复已有项目环境用 `uv sync --locked`。全局安装、临时运行、本地源码、GUI 和可选依赖见[安装文档](docs/INSTALLATION.md)。基础安装可处理有字幕的视频；语音识别配置见[转录参考](packages/core/src/analysis_video/guides/transcription.md)。
+恢复已有项目环境用 `uv sync --locked`。全局安装、临时运行、本地源码和可选依赖见[安装文档](docs/INSTALLATION.md)。有无字幕均可分析；字幕读取规则见[字幕参考](packages/core/src/analysis_video/guides/subtitles.md)。
 
 仓库内附有 [41 秒演示视频](docs/media/demo-pipeline.mp4)，无音频、附字幕。在源码开发环境中可以运行：
 
@@ -52,7 +53,7 @@ uv run analysis-video analyze docs/media/demo-pipeline.mp4
 
 HTML 在解析完成后即可查看，不依赖 review 正文。Agent 依照命令返回的 `next` 阅读、写入 review；所有单元的 review 有效时，工作循环才返回 `done`。完整布局见[输出参考](packages/core/src/analysis_video/guides/outputs.md)。
 
-默认解码和画面处理在本地执行。本地语音识别首次使用可能下载模型；显式启用远程 ASR 时会将音频上传到指定服务。后续 Agent 如何发送材料取决于模型配置。
+视频解析在本地执行。下载和语音转录由外部工具完成，AV 只读取本地视频与已有字幕。后续 Agent 如何发送材料取决于模型配置。
 
 ## 文档入口
 
@@ -61,7 +62,7 @@ HTML 在解析完成后即可查看，不依赖 review 正文。Agent 依照命�
 | [安装](docs/INSTALLATION.md) | 环境、安装方式、可选依赖和 Skill 注册 |
 | [使用指南](packages/core/src/analysis_video/guides/workflow.md) | 工作循环及按主题阅读入口 |
 | [核心包](packages/core/README.md) | CLI 包的职责与入口 |
-| [GUI](packages/gui/README.md) | 人工检查画面、对白和检测效果 |
+| [Web 评估](packages/core/src/analysis_video/guides/outputs.md#人工评估) | 标记关键时刻、比较检测效果、导入导出 |
 | [开发](docs/DEVELOPMENT.md) | 源码导航、测试和文档维护 |
 | [发布](docs/RELEASING.md) | 构建、发行检查和发布流程 |
 | [更新记录](CHANGELOG.md) | 已发布版本的变更 |
@@ -70,4 +71,4 @@ HTML 在解析完成后即可查看，不依赖 review 正文。Agent 依照命�
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。可选 GUI 依赖 PySide6-Essentials（LGPL）；核心 CLI 不依赖 Qt。
+MIT，见 [LICENSE](LICENSE)。

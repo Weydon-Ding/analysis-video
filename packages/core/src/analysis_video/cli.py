@@ -1,8 +1,8 @@
-"""面向 Agent 的 CLI 协议。流程为 split→transcribe→frames→context.md + report.html。
+"""面向 Agent 的 CLI 协议。流程为 split→subtitles→frames→context.md + report.html。
 
 帧提取仅依据画面变化。旧版 points.json 允许 Agent 仅凭转录挑选时间点，与视觉检测竞争；现有 context.md 已覆盖全部画面和对白，无需预先挑选。读完图文后如需精查，可用 frame --at。
 
-多次 --range 会在 runs/ 下生成相互独立、可重叠的分析单元；split、transcribe 和检测缓存为整段视频共用。对白优先来自字幕，最后才回退到 Whisper。字幕时间边界不参与画面检测，避免再次引入基于文字的第二套提取标准。
+多次 --range 会在 runs/ 下生成相互独立、可重叠的分析单元；split、subtitles 和检测缓存为整段视频共用。对白只读取已有字幕，没有可用字幕时继续画面分析。字幕时间边界不参与画面检测，避免再次引入基于文字的第二套提取标准。
 
 除 agent-guide 外，stdout 仅输出一个 JSON；日志写入 stderr。state.json 支持重试与断点继续。"""
 import argparse
@@ -15,7 +15,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from . import (__version__, align, budget, context, errors, manifest, media,
-               runs, stt)
+               runs)
 from . import clean as clean_mod
 from . import frames as frames_mod
 from . import split as split_mod
@@ -23,12 +23,12 @@ from . import presets, report, review
 from .agent_guide import GUIDE, TOPICS, render as render_guide
 from .installation import requirement
 from .errors import EXIT_DEPS, EXIT_INPUT, EXIT_OK, CliError, emit, log
-from .stt import lang, subtitles
-from .stt.base import (DEFAULT_MODEL, MODEL_SIZES, add_notes, empty_result,
-                       mark_target_language)
+from .subtitles import lang
+from . import subtitles
+from .subtitles.base import add_notes, empty_result, mark_target_language
 
 def resolve_target(args) -> tuple[Path, Path]:
-    """各个 <video> 子命令共用的入口，将指定路径和 --out 交给 manifest 解析。GUI 也使用同一套绝对路径及分析目录规则。"""
+    """各个 <video> 子命令共用的入口，将指定路径和 --out 交给 manifest 解析。"""
     return manifest.resolve_target(args.video, args.out)
 
 
@@ -55,7 +55,7 @@ def stage_hint(command: str, video: Path, out_dir: Path) -> str:
 def next_step(video: Path, out_dir: Path) -> dict:
     """材料和 HTML 就绪后，沿用读取材料、提交 review、完成的流程。"""
     state = manifest.load_state(out_dir)
-    for stage in ("split", "transcribe", "frames"):
+    for stage in ("split", "subtitles", "frames"):
         if not manifest.is_done(state, stage):
             return {"do": "run", "command": stage_command("analyze", video, out_dir),
                     "why": f"'{stage}' 阶段尚未完成"}
@@ -139,22 +139,10 @@ def run_split(video: Path, out_dir: Path) -> dict:
     return {"stage": "split", "skipped": False, **outputs}
 
 
-# 字幕转录来源为 SOURCE_KINDS 去掉 whisper、none；供缓存复用说明及 model_size 输出共同使用。
-SUBTITLE_KINDS = ("explicit", "sidecar", "embedded")
-
-
-def run_transcribe(video: Path, out_dir: Path, model: str | None,
-                   backend: str | None, language: str | None,
-                   force: bool = False, transcript: Path | None = None,
-                   no_subtitles: bool = False, sub_lang: str | None = None,
-                   asr_url: str | None = None, asr_timeout: float | None = None) -> dict:
-    """转录来源依次处理：--no-subtitles、--transcript、字幕候选、无音轨、Whisper；前一分支满足后不再继续。
-
-外置字幕与内嵌轨必须合并排序，语言是第一排序键，否则外置的其他语言会压过内嵌的目标语言。model=None 表示未明确请求模型，必须在缓存复用判断后才应用默认值。
-
-sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，两者不能混用，例如英文音轨可能配有韩语字幕。未指定 sub_lang 时读取系统区域设置。
-
-每次回退的原因都记录到 source.notes，区分没有字幕、字幕被拒绝以及主动忽略字幕。明确指定的 --transcript 无法使用时返回退出码 2；自动查找的候选不可用时则记录原因并继续，不能静默替换用户指定的文件。"""
+def run_subtitles(video: Path, out_dir: Path, *,
+                  force: bool = False, transcript: Path | None = None,
+                  no_subtitles: bool = False, sub_lang: str | None = None) -> dict:
+    """读取显式、外置或内嵌字幕；无可用字幕时写入空对白，继续画面分析。"""
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
     # 是否明确指定字幕语言，以规范化后的值为准；--sub-lang 的空字符串或纯空白不算请求，避免错误遗漏区域设置说明或记录空目标语言。
@@ -174,40 +162,28 @@ sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，�
         state, "split", stage_hint("split", video, out_dir))
     duration = round(media.get_duration(video), 2)
 
-    if manifest.is_done(state, "transcribe") and not force:
-        prev = state["stages"]["transcribe"]["outputs"]
-        if changed is None and _demand_met(prev, explicit):
-            return _reuse_transcript(prev, duration, model, requested, target)
+    if manifest.is_done(state, "subtitles") and not force:
+        prev = state["stages"]["subtitles"]["outputs"]
+        if (changed is None and _demand_met(prev, explicit)
+                and state.get("subtitles_disabled", False) == no_subtitles):
+            return _reuse_transcript(prev, duration, requested, target)
     if changed is not None:
-        log(f"[transcribe] {changed}")
+        log(f"[subtitles] {changed}")
         notes.append(changed)
-    # 明确请求必须与实际转录来源一致，不能仅凭旧输入指纹跳过。
-    explicit_model = model
-    if model is None:
-        model = DEFAULT_MODEL
-
-    # 只在复用判定之后应用默认模型，保留“用户未指定”的语义。
     tracks = split_info["outputs"]["subtitles"]
-    # 按字幕优先的来源顺序执行；没有可用字幕时才进入音频转录。
+    # 按来源顺序读取字幕；没有可用内容也正常完成。
     result = None if no_subtitles else _subtitle_transcript(
         explicit, sidecars, tracks, duration, notes, target)
     if result is None:
-        remote_options = {}
-        if asr_url is not None or asr_timeout is not None:
-            remote_options = {"asr_url": asr_url, "asr_timeout": asr_timeout}
-        result = _audio_transcript(video, split_info, model, backend, language, notes,
-                                   **remote_options)
-        if result["backend"] == "whisper-asr" and explicit_model is not None:
-            note = "--model 仅适用于本地后端；远程服务使用其 ASR_MODEL 配置"
-            log(f"[transcribe] {note}")
-            result["source"]["notes"].append(note)
+        log("[subtitles] 没有可用字幕 — 继续画面分析")
+        result = empty_result([*notes, "没有可用字幕，已跳过对白对齐"])
 
     # 将语言匹配结果和来源信息一并写入产物。
     mismatch = mark_target_language(result, target, requested=requested is not None)
     source = result["source"]
     if mismatch:
         origin = "请求的" if requested is not None else "系统区域设置指定的"
-        log(f"[transcribe] 提示：转录语言（{source['language']}）与{origin}字幕语言"
+        log(f"[subtitles] 提示：转录语言（{source['language']}）与{origin}字幕语言"
             f"（{source['target_language']}）不同 — 本工具不执行翻译")
 
     manifest.write_json_atomic(out_dir / "transcript.json", result)
@@ -215,8 +191,8 @@ sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，�
         "transcript": str(out_dir / "transcript.json"),
         "backend": result["backend"], "device": result["device"],
         "model": result["model"],
-        # 字幕来源不使用 Whisper 模型，model_size 应为 None；记录默认模型会误导用户无意义地重新转录。
-        "model_size": model if source["kind"] == "whisper" and result["device"] != "remote" else None,
+        # 沿用产物字段，字幕不使用语音模型。
+        "model_size": None,
         "n_segments": len(result["segments"]), "n_words": len(result["words"]),
         # 详细原因存入 transcript.json；结果 JSON 只给结论，使调用方立即知道是否采用了字幕。
         "source_kind": source["kind"], "source_path": source["path"],
@@ -227,11 +203,12 @@ sub_lang 只控制字幕选择，language 只提示 Whisper 的语音语言，�
         "target_language_source": source["target_language_source"],
         "language_mismatch": mismatch,
     }
-    manifest.mark_done(state, "transcribe", outputs)
+    state["subtitles_disabled"] = no_subtitles
+    manifest.mark_done(state, "subtitles", outputs)
     # 新转录会使各单元已对齐的 metadata.json 和 context.md 过期，因此将 frames 标为未完成。文件保留；复用及跳过分支已提前返回，不触发失效。
     manifest.invalidate_stage(state, "frames")
     manifest.save_state(out_dir, state)
-    return {"stage": "transcribe", "skipped": False, "duration": duration, **outputs}
+    return {"stage": "subtitles", "skipped": False, "duration": duration, **outputs}
 
 
 def _demand_met(prev: dict, explicit: Path | None) -> bool:
@@ -240,26 +217,15 @@ def _demand_met(prev: dict, explicit: Path | None) -> bool:
                                 and prev["source_path"] == str(explicit))
 
 
-def _reuse_transcript(prev: dict, duration: float, model: str | None,
+def _reuse_transcript(prev: dict, duration: float,
                       requested: str | None, target: str | None) -> dict:
-    """复用已有转录，仅在结果与明确请求不同时添加提示。model=None、requested=None 不应因默认模型或系统区域设置变化而要求重新转录。目标语言及不匹配状态仍按本次调用重新计算。
-
-模型大小仅对 Whisper 转录有意义；字幕转录的 model_size 为 None。若用户对字幕来源指定 --model，应解释参数为何不生效，而非建议无效的 --force。"""
-    result = {"stage": "transcribe", "skipped": True, "duration": duration, **prev}
+    """复用既有转录，仅按本次字幕语言偏好更新返回值，不改写历史来源。"""
+    result = {"stage": "subtitles", "skipped": True, "duration": duration, **prev}
     # 目标语言和不匹配状态按本次调用重算，不能输出 state.json 中旧请求的比较结果。transcript.json 保留生成当时的来源记录，不改写历史。
     result["target_language"] = target
     result["language_mismatch"] = bool(
         target and prev["language"] and not lang.matches(prev["language"], target))
     notes = []
-    if model is not None:
-        if prev["model_size"] not in (None, model):
-            notes.append(f"已复用现有转录（模型={prev['model_size']}）— "
-                         "如需使用其他模型重新转录，请指定 --force")
-        elif prev["source_kind"] in SUBTITLE_KINDS:
-            notes.append(f"本次分析的转录来自字幕（{prev['source_kind']}）— "
-                         f"指定的 --model（{model}）仅在使用 Whisper 转录时生效")
-        elif prev["backend"] == "whisper-asr":
-            notes.append("远程转录使用服务端 ASR_MODEL，--model 不修改服务端模型")
     # 仅语言偏好变化不会强制重新转录；若候选文件变化，输入指纹已触发失效。走到此处说明仍选中同一文件，只需说明不匹配；未知语言不判为不匹配。
     if requested is not None and result["language_mismatch"]:
         notes.append(f"复用的转录语言为 '{prev['language']}'，而请求的字幕"
@@ -307,7 +273,7 @@ def _subtitle_transcript(explicit: Path | None,
                          sidecars: list[subtitles.Candidate], tracks: list[dict],
                          duration: float, notes: list[str],
                          target: str | None) -> dict | None:
-    """依次尝试显式字幕或统一排序的外置/内嵌候选；全部不可用时返回 None。原地追加 notes，让拒绝原因保留到最终 Whisper 或空转录结果中。"""
+    """依次尝试显式字幕或统一排序的外置/内嵌候选；全部不可用时返回 None。原地追加 notes，让拒绝原因保留到空对白结果中。"""
     if explicit is not None:
         # 明确指定文件时，不以自动候选的质量门槛拒绝，但仍记录质量说明。
         result, why = subtitles.result_from_file(explicit, duration, kind="explicit",
@@ -322,7 +288,7 @@ def _subtitle_transcript(explicit: Path | None,
                            details={"path": str(explicit), "notes": why})
         for note in why:
             if note.startswith(subtitles.WAIVED):
-                log(f"[transcribe] 警告：{note}")
+                log(f"[subtitles] 警告：{note}")
         _log_adopted(f"指定的字幕 '{explicit.name}'", result)
         return add_notes(result, notes)
 
@@ -332,9 +298,9 @@ def _subtitle_transcript(explicit: Path | None,
     for cand in ranked:
         result, why = subtitles.result_from_file(cand.path, duration, kind=cand.kind)
         if result is None:
-            # 拒绝后继续尝试下一候选，保留所有原因，以解释为何采用次优字幕或回退到 Whisper。
+            # 拒绝后继续尝试下一候选，保留所有原因，以解释为何采用次优字幕或跳过对白。
             notes.append(f"{cand.label}: {' / '.join(why)}")
-            log(f"[transcribe] 已拒绝 {cand.label}：{' / '.join(why)}")
+            log(f"[subtitles] 已拒绝 {cand.label}：{' / '.join(why)}")
             continue
         if cand.kind == "embedded":
             # 轨编号及声明语言来自容器，只存在于 split 的记录中；补充到结果，才能追溯原始字幕轨。
@@ -349,34 +315,8 @@ def _subtitle_transcript(explicit: Path | None,
 def _log_adopted(label: str, result: dict) -> None:
     """记录采用的候选名称，明确混合来源中的实际选择。"""
     source = result["source"]
-    log(f"[transcribe] 已采用 {label} 作为转录 "
+    log(f"[subtitles] 已采用 {label} 作为转录 "
         f"（{source['n_cues']} 条字幕，覆盖率 {source['coverage']:.0%}）")
-
-
-def _audio_transcript(video: Path, split_info: dict, model: str, backend: str | None,
-                      language: str | None, notes: list[str], *,
-                      asr_url: str | None = None, asr_timeout: float | None = None) -> dict:
-    """没有音轨时生成空转录，否则执行 Whisper。源视频由 STT 层解码，本地后端读取数组，远程后端上传临时 WAV。
-
-这是流程唯一解码音频的位置，字幕可用时不会触发。不能传分离后的 video.mkv，因为它只含视频流。空结果也通过 stt.base 创建，保持统一格式。"""
-    # split 即使没有音轨也必须写入 has_audio=False；通过格式检查后该字段必定存在，不用 .get 掩盖缺失。
-    if not split_info["outputs"]["has_audio"]:
-        log("[transcribe] 没有音频流 — 写入空转录")
-        return empty_result([*notes, "没有音频流，无内容可转录"])
-    # 只有确实需要语音识别时，缺少可选后端才返回退出码 4。此前积累的字幕拒绝原因尚未写入转录文件，必须随错误传回。
-    resolved = stt.resolve_backend(backend, notes=notes)
-    if (asr_url is not None or asr_timeout is not None) and resolved != "whisper-asr":
-        raise CliError(EXIT_INPUT, "conflicting-options",
-                       "--asr-url/--asr-timeout 需要 --stt-backend whisper-asr")
-    remote_options = {}
-    if resolved == "whisper-asr":
-        remote_options = {"asr_url": asr_url, "asr_timeout": asr_timeout}
-        log("[transcribe] 正在上传音频到配置的 Whisper ASR 服务，模型由服务端管理...")
-    else:
-        log(f"[transcribe] 正在使用 STT 后端={resolved}、模型={model} 转录...")
-    result = stt.transcribe_audio(video, model_size=model,
-                                  backend=backend, language=language, **remote_options)
-    return add_notes(result, notes)
 
 
 def _video_resource(state: dict, original: Path) -> Path:
@@ -393,10 +333,10 @@ def run_frames(video: Path, out_dir: Path, ranges: list[str] | None = None,
     """每个时间段创建独立分析单元，未指定则创建 full。阈值只参与判定，不进入信号缓存，因此修改阈值无需重新解码全片。"""
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
-    manifest.require_done(
-        state, "transcribe",
-        "需要先取得对白才能与画面对齐 — "
-        + stage_hint("transcribe", video, out_dir))
+    manifest.require_done(state, "split", stage_hint("split", video, out_dir))
+    if not manifest.is_done(state, "subtitles"):
+        run_subtitles(video, out_dir)
+        state = manifest.load_state(out_dir)
 
     transcript = json.loads((out_dir / "transcript.json").read_text(encoding="utf-8"))
     video_src = _video_resource(state, video)
@@ -583,13 +523,12 @@ def cmd_split(args) -> int:
     return EXIT_OK
 
 
-def cmd_transcribe(args) -> int:
+def cmd_subtitles(args) -> int:
     video, out_dir = resolve_target(args)
     run_split(video, out_dir)  # 幂等执行：阶段未完成时才运行。
-    r = run_transcribe(video, out_dir, args.model, args.stt_backend, args.language,
+    r = run_subtitles(video, out_dir,
                        force=args.force, transcript=args.transcript,
-                       no_subtitles=args.no_subtitles, sub_lang=args.sub_lang,
-                       asr_url=args.asr_url, asr_timeout=args.asr_timeout)
+                       no_subtitles=args.no_subtitles, sub_lang=args.sub_lang)
     emit({"ok": True, "out_dir": str(out_dir), **r,
           "next": next_step(video, out_dir)})
     return EXIT_OK
@@ -627,12 +566,10 @@ def cmd_analyze(args) -> int:
               "next": next_step(video, out_dir)})
         return EXIT_OK
 
-    stages.append(run_transcribe(video, out_dir, args.model, args.stt_backend,
-                                 args.language, transcript=args.transcript,
+    stages.append(run_subtitles(video, out_dir, transcript=args.transcript,
                                  no_subtitles=args.no_subtitles,
-                                 sub_lang=args.sub_lang, asr_url=args.asr_url,
-                                 asr_timeout=args.asr_timeout))
-    if args.until == "transcribe":
+                                 sub_lang=args.sub_lang))
+    if args.until == "subtitles":
         emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
               "next": next_step(video, out_dir)})
         return EXIT_OK
@@ -704,7 +641,7 @@ def cmd_review(args) -> int:
     unit = resolve_run(out_dir, args.run)
     run_name = unit.name
     ctx = unit / "context.md"
-    # 按文件是否存在判断，而非阶段完成标志。transcribe --force 会让 frames 失效但保留旧 context.md；此时仍应能查询并报告过期状态。
+    # 按文件是否存在判断，而非阶段完成标志。subtitles --force 会让 frames 失效但保留旧 context.md；此时仍应能查询并报告过期状态。
     if not ctx.exists():
         raise CliError(errors.EXIT_ORDER, "context-missing",
                        f"分析单元 '{run_name}' 中没有 context.md",
@@ -780,44 +717,11 @@ def cmd_clean(args) -> int:
 # doctor 区分必要模块和可选能力；必要模块缺失意味着无法运行，返回 4。可选依赖缺失只表示相应能力未启用。
 REQUIRED_MODULES = {"pyav": "av", "scenedetect": "scenedetect", "opencv": "cv2",
                     "scikit-image": "skimage", "pillow": "PIL", "numpy": "numpy"}
-OPTIONAL_MODULES = {"mlx-whisper": "mlx_whisper", "faster-whisper": "faster_whisper",
-                    "matplotlib": "matplotlib"}
-
-
-def _stt_capability() -> dict:
-    """报告语音识别能力：是否安装、所用后端及模型权重缓存状态。"""
-    # 已安装后端及自动选择均交给 stt，不能自行取 installed[0] 复制选择规则。
-    installed = list(stt.installed_backends())
-    resolved = stt.preferred_backend()
-    cap = {
-        "available": resolved is not None,
-        "installed_backends": installed,
-        "resolved_backend": resolved,
-        "cuda_available": stt.cuda_available(),
-        # 同时说明缺少能力会影响哪些任务，避免调用方因没有语音后端而放弃可用字幕的分析。
-        "needed_for": "没有任何字幕的视频对白 — 存在字幕时不使用此功能",
-        "install": stt.INSTALL_COMMAND,
-    }
-    if resolved is not None:
-        # 检查模型缓存以判断当前能否直接转录；无缓存时首次运行需下载 tiny 约 74MB 至 large 约 3.1GB。doctor 不接收参数，因此检查与默认 analyze 相同的默认模型。
-        cap.update(stt.model_status(resolved, DEFAULT_MODEL))
-    from .stt import backend_asr
-    remote = {"configured": False, "reachable": None,
-              "note": "仅检查配置，不联网；需显式选择 whisper-asr，auto 只选择本地后端"}
-    try:
-        endpoint, timeout = backend_asr.configuration()
-        remote.update(configured=True, endpoint=endpoint, timeout=timeout)
-    except CliError as exc:
-        remote["error"] = exc.kind
-    cap["remote"] = remote
-    if os.environ.get("ANALYSIS_VIDEO_STT") == "whisper-asr":
-        cap.update(available=remote["configured"], resolved_backend="whisper-asr",
-                   model="server-configured", repo=None, cached=None, cache_dir=None)
-    return cap
+OPTIONAL_MODULES = {"matplotlib": "matplotlib"}
 
 
 def cmd_doctor(args) -> int:
-    """环境诊断报告能力列表。仅缺少必要模块时在此返回退出码 4；缺少可选语音后端时不报环境故障，直到无可用字幕、实际进入语音识别才由 resolve_backend 报错。"""
+    """检查视频分析所需模块与可视化能力。"""
     import platform as plat
 
     required = {name: find_spec(mod) is not None
@@ -832,7 +736,6 @@ def cmd_doctor(args) -> int:
               "platform": {"os": sys.platform, "machine": plat.machine()},
               "modules": {"required": required, "optional": optional},
               "capabilities": {
-                  "speech-recognition": _stt_capability(),
                   # matplotlib 仅供 debug-report，延迟导入；缺失时同样返回退出码 4，并按可选能力结构报告。
                   "debug-report": {"available": optional["matplotlib"],
                                    "needed_for": "debug-report 图表 PNG",
@@ -895,37 +798,20 @@ def _add_video(sp: argparse.ArgumentParser) -> None:
                          "指定分析目录时不能同时使用此参数")
 
 
-def _add_stt_options(sp: argparse.ArgumentParser) -> None:
-    # 解析器不填充 --model 默认值，None 表示未明确请求；在复用判定后才应用默认模型。帮助文本中的默认值从常量注入。
-    sp.add_argument("--model", choices=MODEL_SIZES, default=None,
-                    help=f"Whisper 模型大小（默认：{DEFAULT_MODEL}）")
-    sp.add_argument("--stt-backend", choices=["auto", *stt.BACKENDS],
-                    default=None, help="STT 后端（默认：按平台自动选择）")
-    sp.add_argument("--asr-url", default=None,
-                    help="whisper-asr-webservice 地址（或 ANALYSIS_VIDEO_ASR_URL），自动补 /asr")
-    sp.add_argument("--asr-timeout", type=_positive_finite, default=None,
-                    help="远程请求超时秒数（或 ANALYSIS_VIDEO_ASR_TIMEOUT，默认 1800）")
-    sp.add_argument("--language", metavar="CODE", default=None,
-                    help="Whisper 识别音频时的语言提示（默认：自动检测）。"
-                         "字幕选择使用 --sub-lang，不使用此值")
-
-
 def _add_subtitle_options(sp: argparse.ArgumentParser) -> None:
-    """三个字幕来源选项决定是否运行 Whisper 以及改读什么来源，应与语音后端设置分开；忽略字幕后，--model 和 --stt-backend 才直接决定音频转录行为。"""
+    """配置已有字幕的读取方式。"""
     sp.add_argument("--transcript", type=Path, default=None, metavar="PATH",
                     help="使用此字幕文件作为转录（.srt/.vtt/.smi）。由于是明确指定，"
                          "即使是强制字幕或自动生成字幕也会采用，仅记录相关原因。"
                          "若文件无法读取，则报错停止，不会切换到其他来源")
     sp.add_argument("--sub-lang", metavar="CODE", default=None,
                     help="字幕语言代码（默认：系统区域设置；未设置时不限语言）。"
-                         "仅用于对外置字幕和内嵌字幕轨排序 — "
-                         "Whisper 的语音语言提示使用 --language")
+                         "仅用于对外置字幕和内嵌字幕轨排序")
     sp.add_argument("--no-subtitles", action="store_true",
-                    help="完全忽略字幕，直接转录音频"
-                         "（例如视频附带自动生成的字幕）")
+                    help="忽略已有字幕，仅分析画面")
 
 
-# 三种信号阈值名称与 GUI 时间线保持一致，便于看图后在 CLI 中调整。
+# 三种信号阈值名称与报告曲线保持一致，便于看图后在 CLI 中调整。
 THRESHOLDS = [
     ("anchor-threshold", "anchor_threshold", frames_mod.DEFAULT_ANCHOR_THRESHOLD,
      "anchor diff（与锚帧的差异）— 超过阈值即判定为事件，用于捕捉板书逐步累积等渐变"),
@@ -934,13 +820,6 @@ THRESHOLDS = [
     ("cut-area-threshold", "cut_area_threshold", frames_mod.DEFAULT_CUT_AREA_THRESHOLD,
      "切换面积（显著变化像素的比例）— 超过阈值即判定为事件，按面积计算，不被全图均值稀释"),
 ]
-
-
-def _positive_finite(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number) or number <= 0:
-        raise argparse.ArgumentTypeError("必须是正的有限数值")
-    return number
 
 
 def _nonnegative_finite(value: str) -> float:
@@ -1006,13 +885,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", required=True)
 
-    sp = sub.add_parser("analyze", help="完整流程：split→transcribe→frames")
+    sp = sub.add_parser("analyze", help="完整流程：split→subtitles→frames")
     _add_video(sp)
     _add_subtitle_options(sp)
-    _add_stt_options(sp)
     _add_range(sp)
     _add_thresholds(sp)
-    sp.add_argument("--until", choices=["split", "transcribe", "frames"], default="frames",
+    sp.add_argument("--until", choices=["split", "subtitles", "frames"], default="frames",
                     help="执行到此阶段为止（默认：frames，生成 context.md 和 report.html）")
     sp.set_defaults(func=cmd_analyze)
 
@@ -1020,16 +898,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_video(sp)
     sp.set_defaults(func=cmd_split)
 
-    sp = sub.add_parser("transcribe", help="转录（优先字幕，回退到 Whisper；需先完成 split）")
+    sp = sub.add_parser("subtitles", help="读取已有字幕；没有可用字幕时生成空对白")
     _add_video(sp)
     _add_subtitle_options(sp)
-    _add_stt_options(sp)
     sp.add_argument("--force", action="store_true",
-                    help="忽略已有转录并重新转录（用于更换模型）。"
-                         "字幕文件发生变化时，无需此参数也会自动重新转录")
-    sp.set_defaults(func=cmd_transcribe)
+                    help="重新读取字幕并更新对白")
+    sp.set_defaults(func=cmd_subtitles)
 
-    sp = sub.add_parser("frames", help="检测并提取帧（需先完成 transcribe）")
+    sp = sub.add_parser("frames", help="检测并提取帧（需先完成 split，字幕可缺省）")
     _add_video(sp)
     _add_range(sp)
     _add_thresholds(sp)

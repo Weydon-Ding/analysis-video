@@ -1,6 +1,6 @@
 # 安装与环境
 
-需要 Python 3.11+。当前从 Git 仓库安装已推送的 `main` 分支；两个包分别位于 `packages/core` 和 `packages/gui`。已有项目优先遵循它的环境约定。
+需要 Python 3.11+。当前从 Git 仓库安装已推送的 `main` 分支；核心包位于 `packages/core`。已有项目优先遵循它的环境约定。
 
 ## uv 项目
 
@@ -37,23 +37,11 @@ uvx 使用 uv 管理的工具环境。后续命令（包括返回的 `next.comma
 python -m pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
 ```
 
-## 可选依赖
+## 转录与可选依赖
 
-| 可选项 | 用途 |
-| --- | --- |
-| 基础安装 | 视频解码、字幕、画面处理、HTML，以及远程 ASR |
-| `stt` | 按平台安装本地 Whisper 后端 |
-| `stt-fwhisper` | 显式使用 faster-whisper，包括 Apple Silicon 上的交叉验证 |
-| `cuda` | 安装本地语音识别及 NVIDIA 运行库，仍需系统驱动 |
-| `viz` | `debug-report` 的 PNG 检测信号图 |
+基础安装处理视频、已有字幕、JSON 和 HTML，无需语音模型。字幕读取规则见[字幕参考](../packages/core/src/analysis_video/guides/subtitles.md)。
 
-可选依赖写在包名后，保持同一 Git 来源。例如 uv 项目添加本地语音识别：
-
-```sh
-uv add "analysis-video[stt] @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
-```
-
-可组合为 `[stt,viz]`，全局工具和 pip 采用相同依赖声明。已有安装更新时保留原有可选项。字幕、本地模型、远程服务配置统一见[转录参考](../packages/core/src/analysis_video/guides/transcription.md)，或运行 `analysis-video agent-guide --topic transcription`。
+仅 debug-report 的 PNG 图表需要可选依赖 viz；按已有环境方式添加 analysis-video[viz]，保持原 Git 来源。普通解析与 HTML 不依赖 matplotlib。
 
 ## 注册 Skill
 
@@ -90,26 +78,17 @@ uv run --locked analysis-video install-skill --dir ./.claude/skills
 python -m pip install -e ./packages/core
 ```
 
-需要本地语音识别时使用 `python -m pip install -e "./packages/core[stt]"`。Git 安装不会包含尚未推送的本地修改。
+Git 安装不会包含尚未推送的本地修改。
 
-## 可选 GUI
+## Web 查看与评估
 
-GUI 读取已生成的分析目录，不运行解析。安装时同时指定核心来源：
-
-```sh
-uv tool install --with "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core" "analysis-video-gui @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/gui"
-analysis-video-gui lecture.mp4.analysis
-```
-
-更新用 `uv tool upgrade analysis-video-gui`。GUI 不主动安装核心的 `stt` 可选依赖。Linux 音频播放还需系统 PortAudio 库，Debian / Ubuntu 可安装 `libportaudio2`。窗口与人工评估方法见 [GUI README](../packages/gui/README.md)。
+解析后直接用浏览器打开 `runs/<run>/report.html`，无需额外安装或启动服务。标记、评估与曲线交互见[输出参考](../packages/core/src/analysis_video/guides/outputs.md#人工评估)。
 
 ## 平台限制
 
 项目声明 Python 3.11+，已有依赖解析检查覆盖 3.11–3.14。以下是已有验证和当前依赖声明的限制，不代表所有硬件均经过完整运行测试；依赖升级后应重新检查。
 
 - Windows x64、Linux x86_64 / ARM64、macOS Apple Silicon / Intel 均有基础安装路径。Windows ARM64 曾因缺少 OpenCV headless wheel 无法基础安装。
-- 本地 `stt` 在 Apple Silicon 优先 MLX；Python 3.14 需要 macOS 14+。macOS Intel + Python 3.14 的依赖标记不安装本地后端，仍可使用字幕或远程识别。
-- GUI 的已验证 Linux 解析下限为 x86_64 glibc 2.28、ARM64 glibc 2.31。较旧系统可能解析到较旧 Qt，不代表已获得当前 Qt；macOS 同样受所选 Qt 版本的系统要求影响。
-- PyAV wheel 提供所需解码组件，通常无需另装 FFmpeg 命令行程序。本地模型另占下载与磁盘空间，`doctor` 只检查状态，不下载模型。
+- PyAV wheel 提供所需解码组件，通常无需另装 FFmpeg 命令行程序。
 
 安装失败时保留具体 Python、系统、依赖版本和错误信息。

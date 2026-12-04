@@ -89,7 +89,7 @@ LOOP = {
         "lanes": ("YOU", "YOUR AGENT", "analysis-video"),
         "ask": "“summarise lecture.mp4 — include the slides”",
         "run": "analysis-video analyze lecture.mp4",
-        "work": ("split", "transcribe", "detect screens"),
+        "work": ("split", "subtitles", "detect screens"),
         "back": "context.md",
         "back_sub": "next: do=read · 6 images · 2,652 tokens",
         "think": ("reads", "thinks", "writes"),
@@ -107,7 +107,7 @@ LOOP = {
         "lanes": ("用户", "AI 智能体", "analysis-video"),
         "ask": "“总结 lecture.mp4，也包括幻灯片上的内容”",
         "run": "analysis-video analyze lecture.mp4",
-        "work": ("split", "transcribe", "检测画面变化"),
+        "work": ("split", "subtitles", "检测画面变化"),
         "back": "context.md",
         "back_sub": "next: do=read · 6 张图片 · 2,652 token",
         "think": ("读取", "判断", "撰写"),
@@ -180,14 +180,14 @@ def loop_svg(t: dict, c: dict[str, str]) -> str:
 
 PIPE = {
     "en": {
-        "title": "The analysis-video pipeline: split, transcribe, frames, context.md, review",
+        "title": "The analysis-video pipeline: split, subtitles, frames, context.md, review",
         "desc": ("Five stages in order. split writes a video resource and demuxes subtitle "
-                 "tracks; transcribe prefers subtitles and falls back to Whisper; frames "
+                 "tracks; subtitles reads existing captions or skips dialogue; frames "
                  "detects screen changes and extracts them; context.md aligns screens with "
                  "time and dialogue; review is where the agent's analysis is kept."),
         "stages": [
             ("split", "video resource", "+ subtitle tracks"),
-            ("transcribe", "subtitles first,", "Whisper as fallback"),
+            ("subtitles", "read existing captions", "or skip dialogue"),
             ("frames", "scene change", "(image ops)"),
             ("context.md", "screens + time", "+ dialogue"),
             ("review", "what your agent", "read and wrote"),
@@ -197,14 +197,14 @@ PIPE = {
         "model_note": "your agent",
     },
     "zh": {
-        "title": "analysis-video 流水线：split、transcribe、frames、context.md、review",
+        "title": "analysis-video 流水线：split、subtitles、frames、context.md、review",
         "desc": ("五个顺序阶段：split 拆分视频与字幕资源；"
-                 "transcribe 优先字幕，无可用字幕时使用 Whisper；frames 检测画面变化并提取；"
+                 "subtitles 读取已有字幕，无可用字幕时跳过对白；frames 检测画面变化并提取；"
                  "context.md 对齐画面、时间与对白；review 保存智能体"
                  "撰写的分析报告。"),
         "stages": [
             ("split", "视频资源", "与字幕轨"),
-            ("transcribe", "字幕优先，", "否则 Whisper"),
+            ("subtitles", "读取已有字幕", "缺失时跳过对白"),
             ("frames", "检测画面变化", "（图像运算）"),
             ("context.md", "画面与时间", "加对白"),
             ("review", "智能体", "阅读并撰写"),
