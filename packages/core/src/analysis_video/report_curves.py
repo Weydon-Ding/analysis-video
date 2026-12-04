@@ -34,7 +34,7 @@ def _number(value: float) -> float:
     return float(f"{float(value):.8g}")
 
 
-def load(unit: Path, window: list[float]) -> tuple[dict | None, list[str]]:
+def load(unit: Path, window: list[float], *, full_signals: bool = False) -> tuple[dict | None, list[str]]:
     root = _root(unit)
     cache = root / "detect_signals.npz"
     if not cache.is_file():
@@ -56,7 +56,7 @@ def load(unit: Path, window: list[float]) -> tuple[dict | None, list[str]]:
             if hi <= lo:
                 return None, []
             times, anchor, rate, area = (a[lo:hi] for a in arrays)
-            chosen = _indices([anchor, rate, area], len(times))
+            chosen = np.arange(len(times)) if full_signals else _indices([anchor, rate, area], len(times))
             resets = []
             for index in np.asarray(data.get("anchor_resets", []), dtype=np.int64):
                 if 0 <= index < len(arrays[0]) and start <= arrays[0][index] <= end:

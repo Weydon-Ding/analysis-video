@@ -31,9 +31,9 @@ uvx twine check --strict dist-release/*
 - 包含 `analysis_video/templates/analysis-report.html` 和 `report-review.js`，以及 `guides/` 运行参考。
 - 不含 Qt、语音识别后端或相关依赖。
 
-在仓库外安装本次 wheel，执行 `--version`、`agent-guide`、`doctor`，避免本地源码掩盖打包遗漏。`doctor` 应返回退出码 0；可选 matplotlib 缺失不阻塞普通解析和 HTML。
+在仓库外安装本次 wheel，执行 `--version`、`agent-guide`、`doctor`，避免本地源码掩盖打包遗漏。`doctor` 应返回退出码 0。
 
-`install-smoke.yml` 在独立目录验证基础安装和 `[viz]`，覆盖 Python 3.11–3.14 与支持平台，仅接受依赖 wheel。Windows ARM64 缺少必需的 OpenCV wheel，暂不属于支持范围。
+`install-smoke.yml` 在独立目录验证基础安装，覆盖 Python 3.11–3.14 与支持平台，仅接受依赖 wheel。Windows ARM64 缺少必需的 OpenCV wheel，暂不属于支持范围。
 
 ## 自动发布
 

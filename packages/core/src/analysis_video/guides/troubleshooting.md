@@ -5,7 +5,6 @@
 运行 `analysis-video doctor`，不带视频或路径参数。
 
 - `modules.required`：核心必需库；缺失时返回 `core-deps-missing`、退出码 4。
-- `modules.optional`：可选库的安装情况。
 
 安装提示供参考；修改环境前遵循项目约定，维护现有 Git 来源、可选依赖与锁文件。Skill 用户按需读取安装目录的 `references/maintenance.md`。
 
@@ -29,7 +28,6 @@
 | `schema-mismatch` | 目录格式不受当前版本支持；保留旧结果，使用新的 `--out` |
 | `stage-order` / `context-missing` | 按提示完成 split 或 frames，不能用旧文件绕过阶段检查 |
 | `run-ambiguous` | 有多个分析单元，需要指定 `--run` |
-| `viz-missing` | 检测信号图需要 `[viz]`，普通解析与 HTML 不依赖它 |
 | `report_error` | 解析材料仍保留，按 `next.command` 重新导出 HTML |
 | 修改字幕后仍是旧对白 | 字幕缓存被复用；按 `subtitles` 的重做步骤操作 |
 | `review-exists` | 不同正文要覆盖 current 报告，需明确 `--force` |

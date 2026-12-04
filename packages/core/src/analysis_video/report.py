@@ -32,7 +32,7 @@ def resolve_run(directory: Path, run: str) -> Path:
     return unit
 
 
-def build_data(unit: Path) -> dict:
+def build_data(unit: Path, *, full_signals: bool = False) -> dict:
     metadata = read_json(unit / "metadata.json")
     if metadata.get("schema") != "analysis-video/metadata@3":
         raise ValueError("暂只支持 analysis-video/metadata@3")
@@ -108,7 +108,7 @@ def build_data(unit: Path) -> dict:
                       and r.get("image") in images and chapter["start"] <= r["time"] < chapter["end"]]
         chapter["image"] = candidates[0]["image"] if candidates else None
     subtitle_tracks, subtitle_warnings = report_subtitles.load(unit, Path(metadata["source"]["file"]))
-    signal_curves, signal_warnings = report_curves.load(unit, [start, end])
+    signal_curves, signal_warnings = report_curves.load(unit, [start, end], full_signals=full_signals)
     review_key, review_flags, review_warnings = report_review.load(unit, metadata["source"])
     return {"title": Path(metadata["source"]["file"]).name,
             "media": report_media.load(metadata["source"]),
@@ -126,14 +126,15 @@ def build_data(unit: Path) -> dict:
 
 def export_report(directory: Path, output: Path, *, run: str = "full",
                   video: Path | None = None, embed_video: bool = False,
-                  title: str | None = None, force: bool = False) -> dict:
+                  title: str | None = None, force: bool = False,
+                  full_signals: bool = False) -> dict:
     unit = resolve_run(directory, run)
     output = output.resolve()
     if output.suffix.lower() != ".html":
         raise ValueError("输出文件须为 .html")
     if output.exists() and not force:
         raise ValueError("输出已存在；明确更新时使用 --force")
-    data = build_data(unit)
+    data = build_data(unit, full_signals=full_signals)
     recorded_source = Path(read_json(unit / "metadata.json")["source"]["file"])
     if video is not None and video.resolve() != recorded_source.resolve():
         raise ValueError("指定视频与 metadata.json 记录的源视频不同")

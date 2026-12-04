@@ -50,14 +50,8 @@ Repository = "https://github.com/Weydon-Ding/analysis-video"
 Issues = "https://github.com/Weydon-Ding/analysis-video/issues"
 Documentation = "https://github.com/Weydon-Ding/analysis-video/blob/main/packages/core/README.md"
 
-[project.optional-dependencies]
-viz = ["matplotlib>=3.9"]
-
 [project.scripts]
 analysis-video = "analysis_video.cli:main"
-
-[dependency-groups]
-dev = ["analysis-video[viz]"]
 
 [build-system]
 requires = ["hatchling"]

@@ -15,7 +15,7 @@ FPS = 30.0
 def _measured(**over):
     base = {
         "fps": FPS, "band": (0.0, 1.0),
-        # 模拟数据必须保留锚点重置索引，防止遗漏导致 debug-report 再次 KeyError。
+        # 模拟数据保留锚点重置索引，供报告标示参考锚点。
         "anchor_resets": [0, 12, 40],
         "anchor_series": np.zeros(60), "rate_series": np.zeros(60),
         "area_series": np.zeros(60), "time_series": np.arange(60) / FPS,

@@ -40,7 +40,7 @@ jobs:
           # 不复制根 override，保持与最终用户安装一致。
           test ! -e "$RUNNER_TEMP/smoke/pyproject.toml"
 
-      - name: 验证基础安装与可视化依赖
+      - name: 验证基础安装
         working-directory: ${{ runner.temp }}/smoke
         run: |
           set -uo pipefail
@@ -49,11 +49,11 @@ jobs:
                       x86_64-manylinux_2_28 aarch64-manylinux_2_28 \
                       x86_64-pc-windows-msvc; do
             for py in 3.11 3.12 3.13 3.14; do
-              for spec in ./core './core[viz]'; do
+              for spec in ./core; do
                 if result=$(uv pip install --dry-run --python "$py" --python-platform "$plat" \
                     --target "$RUNNER_TEMP/t" --no-build "$spec" 2>&1); then
-                  if printf '%s\n' "$result" | grep -E '^ *\+ (mlx-whisper|faster-whisper|torch|videocaptioner|pyside6-essentials|pyqtgraph|sounddevice|nvidia-[^=]+)==' >/dev/null; then
-                    echo "FAIL $plat py$py $spec 意外引入转录依赖"
+                  if printf '%s\n' "$result" | grep -E '^ *\+ (mlx-whisper|faster-whisper|torch|videocaptioner|pyside6-essentials|pyqtgraph|sounddevice|matplotlib|nvidia-[^=]+)==' >/dev/null; then
+                    echo "FAIL $plat py$py $spec 意外引入已移除的依赖"
                     fail=1
                   else
                     echo "ok $plat py$py $spec"

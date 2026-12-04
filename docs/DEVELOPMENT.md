@@ -7,7 +7,7 @@
 在仓库根目录准备核心开发环境：
 
 ```sh
-uv sync --package analysis-video --group dev
+uv sync --all-packages
 uv run --package analysis-video pytest packages/core/tests
 ```
 

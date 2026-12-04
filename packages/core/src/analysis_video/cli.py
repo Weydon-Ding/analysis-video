@@ -587,7 +587,7 @@ def cmd_report(args) -> int:
     try:
         result = report.export_report(
             unit, args.output or unit / "report.html", video=video,
-            embed_video=args.embed_video, title=args.title,
+            embed_video=args.embed_video, title=args.title, full_signals=args.full_signals,
             force=args.force or args.output is None)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CliError(EXIT_INPUT, "report-failed", str(exc)) from exc
@@ -714,33 +714,24 @@ def cmd_clean(args) -> int:
     return EXIT_OK
 
 
-# doctor 区分必要模块和可选能力；必要模块缺失意味着无法运行，返回 4。可选依赖缺失只表示相应能力未启用。
+# doctor 检查运行依赖，缺失时返回 4。
 REQUIRED_MODULES = {"pyav": "av", "scenedetect": "scenedetect", "opencv": "cv2",
                     "scikit-image": "skimage", "pillow": "PIL", "numpy": "numpy"}
-OPTIONAL_MODULES = {"matplotlib": "matplotlib"}
 
 
 def cmd_doctor(args) -> int:
-    """检查视频分析所需模块与可视化能力。"""
+    """检查视频分析所需模块。"""
     import platform as plat
 
     required = {name: find_spec(mod) is not None
                 for name, mod in REQUIRED_MODULES.items()}
-    optional = {name: find_spec(mod) is not None
-                for name, mod in OPTIONAL_MODULES.items()}
     missing = [name for name, ok in required.items() if not ok]
 
     result = {"ok": not missing,
               "version": __version__,
               "python": sys.version.split()[0],
               "platform": {"os": sys.platform, "machine": plat.machine()},
-              "modules": {"required": required, "optional": optional},
-              "capabilities": {
-                  # matplotlib 仅供 debug-report，延迟导入；缺失时同样返回退出码 4，并按可选能力结构报告。
-                  "debug-report": {"available": optional["matplotlib"],
-                                   "needed_for": "debug-report 图表 PNG",
-                                   "install": f"pip install '{requirement('viz')}'"},
-              }}
+              "modules": {"required": required}}
     if missing:
         result["error"] = {
             "kind": "core-deps-missing",
@@ -766,17 +757,6 @@ def cmd_install_skill(args) -> int:
         result = skill.install_claude_skill(__version__, args.dir)
     emit({"ok": True, "stage": "install-skill", **result,
           "next": "请读取生成文件；自动发现取决于 Agent 的加载目录与会话设置"})
-    return EXIT_OK
-
-
-def cmd_debug_report(args) -> int:
-    video, out_dir = resolve_target(args)
-    state = manifest.load_state(out_dir)
-    manifest.require_done(state, "frames", stage_hint("frames", video, out_dir))
-    unit = resolve_run(out_dir, args.run)
-    from . import debug_viz
-    png = debug_viz.render(out_dir, args.label or f"{video.name} — {unit.name}", unit)
-    emit({"ok": True, "out_dir": str(out_dir), "run": unit.name, "png": str(png)})
     return EXIT_OK
 
 
@@ -923,6 +903,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_video(sp)
     sp.add_argument("--run", default=None, help="分析单元名称（多个单元时必填）")
     sp.add_argument("-o", "--output", type=Path, help="另存为 HTML，默认刷新 run 内的 report.html")
+    sp.add_argument("--full-signals", action="store_true", help="保留当前分析区间全部检测信号点，便于放大诊断；HTML 会增大")
     sp.add_argument("--embed-video", action="store_true", help="将原视频一并内嵌")
     sp.add_argument("--title", help="页面标题")
     sp.add_argument("--force", action="store_true", help="覆盖 --output 指定的已有文件")
@@ -972,13 +953,6 @@ def build_parser() -> argparse.ArgumentParser:
                          "替换标记区块，重复执行不会产生重复内容。"
                          "标记不配对时不写入，返回退出码 2")
     sp.set_defaults(func=cmd_install_skill)
-
-    sp = sub.add_parser("debug-report", help="生成调试图表（需要 [viz] 可选依赖）")
-    _add_video(sp)
-    sp.add_argument("--label", default=None,
-                    help="图表标题（默认：<video> — <分析单元>）")
-    sp.add_argument("--run", default=None, help="分析单元名称（存在多个单元时必填）")
-    sp.set_defaults(func=cmd_debug_report)
 
     return p
 

@@ -50,6 +50,17 @@ def test_missing_or_nonoverlapping_cache_is_normal(tmp_path):
     assert curves.load(tmp_path, [20, 21]) == (None, [])
 
 
+def test_full_signals_preserve_every_point_in_selected_window(tmp_path):
+    write_signals(tmp_path, count=10001)
+    data, warnings = curves.load(tmp_path, [2, 8], full_signals=True)
+    assert not warnings
+    assert len(data["times"]) == data["sourcePoints"] == 6001
+    with np.load(tmp_path / "detect_signals.npz") as cache:
+        for key, name in [("times", "time_series"), ("anchor", "anchor_series"),
+                          ("rate", "rate_series"), ("area", "area_series")]:
+            np.testing.assert_allclose(data[key], cache[name][2000:8001], rtol=1e-7)
+
+
 def test_invalid_cache_does_not_block_report(tmp_path):
     np.savez_compressed(tmp_path / "detect_signals.npz", schema="signals/1",
                         time_series=[0], anchor_series=[0], rate_series=[0], area_series=[0])

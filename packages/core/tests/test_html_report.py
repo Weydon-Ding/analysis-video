@@ -342,7 +342,8 @@ def test_report_failure_keeps_materials_and_requests_only_export(analysis, monke
     assert "--run full" in next_step["command"]
 
 
-def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("full_signals", [False, True])
+def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, capsys, full_signals):
     root, unit = analysis
     video = tmp_path / "missing.mp4"
     video.write_bytes(b"video")
@@ -351,10 +352,19 @@ def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, cap
         raise AssertionError("报告重建不应重新解析")
     monkeypatch.setattr(cli, "run_frames", forbidden)
     monkeypatch.setattr(cli, "run_subtitles", forbidden)
-    assert cli.main(["report", str(video), "--out", str(root), "--run", "full"]) == 0
+    times = np.linspace(0, 4, 10001)
+    np.savez_compressed(root / "detect_signals.npz", schema="signals/2",
+        time_series=times, anchor_series=times, rate_series=times, area_series=times)
+    before = (root / "detect_signals.npz").read_bytes()
+    args = ["report", str(video), "--out", str(root), "--run", "full"]
+    assert cli.main(args + (["--full-signals"] if full_signals else [])) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["path"] == str(unit / "report.html")
     assert len(payload(unit / "report.html")["records"]) == 3
+    signal = payload(unit / "report.html")["signalCurves"]
+    assert signal["sourcePoints"] == 10001
+    assert len(signal["times"]) == 10001 if full_signals else len(signal["times"]) <= 1600
+    assert (root / "detect_signals.npz").read_bytes() == before
 
 
 def test_cleaned_frames_fall_back_and_requested_frames_still_refresh(analysis):

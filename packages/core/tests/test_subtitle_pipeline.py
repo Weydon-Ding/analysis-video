@@ -47,7 +47,8 @@ def _write_video(path: Path, seconds: float = 6.0, fps: int = 10) -> None:
 def test_doctor_only_reports_video_analysis_capabilities(capsys):
     assert cli.main(["doctor"]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert "speech-recognition" not in result["capabilities"]
+    assert "capabilities" not in result
+    assert set(result["modules"]) == {"required"}
     assert result["ok"]
 
 

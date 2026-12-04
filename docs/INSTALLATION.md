@@ -37,11 +37,10 @@ uvx 使用 uv 管理的工具环境。后续命令（包括返回的 `next.comma
 python -m pip install "analysis-video @ git+https://github.com/Weydon-Ding/analysis-video.git@main#subdirectory=packages/core"
 ```
 
-## 转录与可选依赖
+## 视频与字幕
 
 基础安装处理视频、已有字幕、JSON 和 HTML，无需语音模型。字幕读取规则见[字幕参考](../packages/core/src/analysis_video/guides/subtitles.md)。
 
-仅 debug-report 的 PNG 图表需要可选依赖 viz；按已有环境方式添加 analysis-video[viz]，保持原 Git 来源。普通解析与 HTML 不依赖 matplotlib。
 
 ## 注册 Skill
 

@@ -17,7 +17,7 @@
 
 不要简单理解为“三个阈值越高，图片越少”：提高 `--rate-threshold` 也会使画面更早被判为稳定，可能得到更多、尚未完成的画面。提高锚点阈值的节省可能有限，并可能遗漏真实变化。
 
-阈值不属于检测信号缓存，调参可复用 `detect_signals.npz`、`detect_adaptive.json`，无需重复完整信号解码。截图与阅读副本仍需重建，`debug-report` 可将信号和阈值导出为 PNG。
+阈值不属于检测信号缓存，调参可复用 `detect_signals.npz`、`detect_adaptive.json`，无需重复完整信号解码。截图与阅读副本仍需重建，`report --full-signals` 可在 HTML 中查看完整信号与阈值。
 
 ### 视频类型预设
 

@@ -64,7 +64,7 @@ analysis-video frame <video> [--out DIR] --at SECONDS --reason TEXT [--run NAME]
 
 ```text
 analysis-video report <video> [--out DIR] [--run NAME]
-    [-o PATH | --output PATH] [--embed-video] [--title TEXT] [--force]
+    [-o PATH | --output PATH] [--embed-video] [--full-signals] [--title TEXT] [--force]
 ```
 
 从现有材料重新导出，不重新解析。默认刷新单元内的 `report.html`；`-o` / `--output` 另存文件，覆盖已有另存文件需 `--force`。`--embed-video` 将原视频内嵌，`--title` 自定义标题。
@@ -73,7 +73,7 @@ analysis-video report <video> [--out DIR] [--run NAME]
 
 点击播放器下方「字幕」切换或关闭内嵌文字字幕，默认关闭；图片字幕跳过。字幕随 HTML 内嵌，轨道与读取提示分别返回 subtitle_tracks、subtitle_warnings。
 
-「曲线分析」显示保留帧与全部候选的取帧密度，并在缓存可用时显示相对锚帧差异、相邻帧变化率和显著变化面积。阈值、转场和取帧位置随图展示，点击曲线可定位视频，不重新分析。
+「曲线分析」显示保留帧与全部候选的取帧密度，并在缓存可用时显示相对锚帧差异、相邻帧变化率和显著变化面积。阈值、转场、锚点更新和取帧位置随图展示，点击曲线可定位视频，不重新分析。默认长序列抽样；加 --full-signals 保留当前分析区间的全部检测信号点，放大时可检查细节，HTML 体积与浏览器开销相应增加。
 
 播放器滚出视口后自动固定在右下角；返回按钮滚回原位置，关闭按钮暂停并收起小窗。
 
@@ -114,7 +114,7 @@ analysis-video status <video> [--out DIR]
 analysis-video doctor
 ```
 
-不接受视频路径或其他参数。报告必需库和可视化能力。字段与异常处理见 `troubleshooting`。
+不接受视频路径或其他参数。报告视频分析所需库的安装情况。字段与异常处理见 `troubleshooting`。
 
 ### agent-guide — 阅读本指南
 
@@ -137,14 +137,6 @@ Skill 只保留入口和工作约定，运行参数按需从 `agent-guide` 读�
 `--agents-file` 适用于不支持 Skill 的环境：将完整指南写入规则文件的成对标记内，重装替换该区块。标记缺失、重复或顺序错误时返回 `agents-file-markers`，不写文件；修复标记或选择新文件后重试。
 
 结果含 `path` 和 `action`（`created`、`updated`、`appended`、`unchanged`）；Skill 安装另含 `license_path`、`maintenance_path`。缺失参考文件会补齐；相同内容不重写。单个文件原子写入，多文件不是整体事务，失败后可重试补齐。
-
-### debug-report — 导出检测信号图
-
-```text
-analysis-video debug-report <video> [--out DIR] [--run NAME] [--label TEXT]
-```
-
-要求 frames 已完成和 `[viz]` 可选依赖。导出 PNG；`--label` 为图表标题，默认 `<video> — <run>`。多个单元时指定 `--run`。
 
 ### 全局选项
 
