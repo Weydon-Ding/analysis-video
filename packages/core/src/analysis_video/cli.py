@@ -23,9 +23,8 @@ from . import presets, report, review
 from .agent_guide import GUIDE, TOPICS, render as render_guide
 from .installation import requirement
 from .errors import EXIT_DEPS, EXIT_INPUT, EXIT_OK, CliError, emit, log
-from .subtitles import lang
 from . import subtitles
-from .subtitles.base import add_notes, empty_result, mark_target_language
+from .subtitles.base import add_notes, empty_result
 
 def resolve_target(args) -> tuple[Path, Path]:
     """各个 <video> 子命令共用的入口，将指定路径和 --out 交给 manifest 解析。"""
@@ -141,23 +140,14 @@ def run_split(video: Path, out_dir: Path) -> dict:
 
 def run_subtitles(video: Path, out_dir: Path, *,
                   force: bool = False, transcript: Path | None = None,
-                  no_subtitles: bool = False, sub_lang: str | None = None) -> dict:
-    """读取显式、外置或内嵌字幕；无可用字幕时写入空对白，继续画面分析。"""
+                  no_subtitles: bool = False) -> dict:
+    """读取显式指定的字幕，否则取视频旁第一条字幕；都没有时写入空对白，继续画面分析。"""
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
-    # 是否明确指定字幕语言，以规范化后的值为准；--sub-lang 的空字符串或纯空白不算请求，避免错误遗漏区域设置说明或记录空目标语言。
-    requested = lang.normalize(sub_lang)
-    # 字幕选择与语言不匹配提示共用同一目标语言：优先用户请求，否则使用系统区域设置。
-    target = requested or lang.from_locale()
-    # 先确定字幕候选，再计算指纹和选择来源，避免两次扫描得到不同结果。
-    explicit, sidecars, notes = _subtitle_sources(
-        video, transcript, no_subtitles, target)
-    if requested is None and target is not None:
-        # 记录由系统区域设置推导目标语言的原因。
-        notes.insert(0, f"未通过 --sub-lang 指定字幕语言，已使用系统区域设置中的 "
-                        f"'{target}' 作为目标语言")
+    # 先确定字幕来源，再计算指纹，避免两次扫描得到不同结果。
+    explicit, sidecar, notes = _subtitle_source(video, transcript, no_subtitles)
     # 复用完成的转录前，先验证字幕输入及显式请求是否匹配。
-    changed = manifest.check_subtitle_input(state, _fingerprint(explicit, sidecars))
+    changed = manifest.check_subtitle_input(state, explicit or sidecar)
     split_info = manifest.require_done(
         state, "split", stage_hint("split", video, out_dir))
     duration = round(media.get_duration(video), 2)
@@ -166,26 +156,23 @@ def run_subtitles(video: Path, out_dir: Path, *,
         prev = state["stages"]["subtitles"]["outputs"]
         if (changed is None and _demand_met(prev, explicit)
                 and state.get("subtitles_disabled", False) == no_subtitles):
-            return _reuse_transcript(prev, duration, requested, target)
+            return _reuse_transcript(prev, duration)
     if changed is not None:
         log(f"[subtitles] {changed}")
         notes.append(changed)
-    tracks = split_info["outputs"]["subtitles"]
-    # 按来源顺序读取字幕；没有可用内容也正常完成。
-    result = None if no_subtitles else _subtitle_transcript(
-        explicit, sidecars, tracks, duration, notes, target)
+    # 读取字幕；显式文件与外挂字幕失败后回退到容器内文本字幕轨。没有可用内容也正常完成。
+    result = None
+    if not no_subtitles:
+        result = _read_transcript(
+            explicit or sidecar, "explicit" if explicit else "sidecar", notes)
+        if result is None:
+            result = _read_embedded(split_info["outputs"]["subtitles"],
+                                    duration, notes)
     if result is None:
         log("[subtitles] 没有可用字幕 — 继续画面分析")
         result = empty_result([*notes, "没有可用字幕，已跳过对白对齐"])
 
-    # 将语言匹配结果和来源信息一并写入产物。
-    mismatch = mark_target_language(result, target, requested=requested is not None)
     source = result["source"]
-    if mismatch:
-        origin = "请求的" if requested is not None else "系统区域设置指定的"
-        log(f"[subtitles] 提示：转录语言（{source['language']}）与{origin}字幕语言"
-            f"（{source['target_language']}）不同 — 本工具不执行翻译")
-
     manifest.write_json_atomic(out_dir / "transcript.json", result)
     outputs = {
         "transcript": str(out_dir / "transcript.json"),
@@ -194,14 +181,12 @@ def run_subtitles(video: Path, out_dir: Path, *,
         # 沿用产物字段，字幕不使用语音模型。
         "model_size": None,
         "n_segments": len(result["segments"]), "n_words": len(result["words"]),
-        # 详细原因存入 transcript.json；结果 JSON 只给结论，使调用方立即知道是否采用了字幕。
+        # 详细原因存入 transcript.json；结果 JSON 只给结论。
         "source_kind": source["kind"], "source_path": source["path"],
-        # 输出实际语言、目标语言及是否不匹配；调用方无需自行实现 ko/kor 等语言代码等价规则。
         "language": source["language"],
         "target_language": source["target_language"],
-        # 同时记录目标语言来自 --sub-lang 还是系统区域设置，避免将默认偏好误解为用户明确要求。
         "target_language_source": source["target_language_source"],
-        "language_mismatch": mismatch,
+        "language_mismatch": False,
     }
     state["subtitles_disabled"] = no_subtitles
     manifest.mark_done(state, "subtitles", outputs)
@@ -212,111 +197,80 @@ def run_subtitles(video: Path, out_dir: Path, *,
 
 
 def _demand_met(prev: dict, explicit: Path | None) -> bool:
-    """检查 --transcript 指定文件是否为已完成转录的实际来源；未指定则通过。只检查路径和大小指纹不足以覆盖“同一文件此前作为候选被拒绝，如今被明确要求采用”的情况。"""
+    """检查 --transcript 指定文件是否为已完成转录的实际来源；未指定则通过。"""
     return explicit is None or (prev["source_kind"] == "explicit"
                                 and prev["source_path"] == str(explicit))
 
 
-def _reuse_transcript(prev: dict, duration: float,
-                      requested: str | None, target: str | None) -> dict:
-    """复用既有转录，仅按本次字幕语言偏好更新返回值，不改写历史来源。"""
-    result = {"stage": "subtitles", "skipped": True, "duration": duration, **prev}
-    # 目标语言和不匹配状态按本次调用重算，不能输出 state.json 中旧请求的比较结果。transcript.json 保留生成当时的来源记录，不改写历史。
-    result["target_language"] = target
-    result["language_mismatch"] = bool(
-        target and prev["language"] and not lang.matches(prev["language"], target))
-    notes = []
-    # 仅语言偏好变化不会强制重新转录；若候选文件变化，输入指纹已触发失效。走到此处说明仍选中同一文件，只需说明不匹配；未知语言不判为不匹配。
-    if requested is not None and result["language_mismatch"]:
-        notes.append(f"复用的转录语言为 '{prev['language']}'，而请求的字幕"
-                     f"语言为 '{requested}' — 本工具不执行翻译。"
-                     "如需重新选择字幕，请指定 --force")
-    if notes:
-        result["note"] = " / ".join(notes)
-    return result
+def _reuse_transcript(prev: dict, duration: float) -> dict:
+    """复用既有转录，不改写历史来源。"""
+    return {"stage": "subtitles", "skipped": True, "duration": duration, **prev}
 
 
-def _subtitle_sources(video: Path, transcript: Path | None, no_subtitles: bool,
-                      target: str | None
-                      ) -> tuple[Path | None, list[subtitles.Candidate], list[str]]:
-    """确定是否查看显式字幕、外置候选及相关说明，此时不读取文件。即使阶段可能跳过，也需先计算输入指纹。
-
-显式指定是不可回退的要求，候选列表是允许逐个回退的搜索，必须分别表示。内嵌轨由视频指纹覆盖，此阶段只需外置字幕；取得内嵌列表后再统一排序，复用这里的候选避免重复扫描。"""
+def _subtitle_source(video: Path, transcript: Path | None, no_subtitles: bool
+                     ) -> tuple[Path | None, Path | None, list[str]]:
+    """确定字幕来源：显式文件优先，其次视频旁第一条字幕。此处不读取文件内容。"""
     if no_subtitles:
         if transcript is not None:
             raise CliError(EXIT_INPUT, "conflicting-options",
                            "--transcript 与 --no-subtitles 不能同时使用",
                            hint="如需使用指定字幕，请移除 --no-subtitles")
-        return None, [], ["已指定 --no-subtitles，未读取字幕"]
+        return None, None, ["已指定 --no-subtitles，未读取字幕"]
     if transcript is not None:
         path = transcript.resolve()
         if not path.is_file():
             raise CliError(EXIT_INPUT, "transcript-not-found",
                            f"--transcript 指定的字幕文件不存在：{path}",
-                           hint="如需自动查找，请不带 --transcript 运行")
-        return path, [], []
-    sidecars = subtitles.rank(subtitles.sidecar_candidates(video), target)
-    if not sidecars:
-        return None, [], ["未在视频旁找到可用字幕文件"]
-    return None, sidecars, []
+                           hint="请检查路径，或不带 --transcript 运行以使用视频旁的"
+                                "同名字幕")
+        return path, None, []
+    sidecar = subtitles.find_sidecar(video)
+    if sidecar is None:
+        return None, None, ["未在视频旁找到字幕文件"]
+    return None, sidecar, []
 
 
-def _fingerprint(explicit: Path | None,
-                 sidecars: list[subtitles.Candidate]) -> Path | None:
-    """字幕输入指纹针对显式文件，否则针对排名第一的外置字幕。内嵌轨已由视频指纹覆盖。即便首选被拒绝而采用次选，首选内容变化也可能改变选择结果，因此应触发重新转录。"""
-    if explicit is not None:
-        return explicit
-    return sidecars[0].path if sidecars else None
+def _read_transcript(path: Path | None, kind: str, notes: list[str]) -> dict | None:
+    """读取字幕文件。读取失败时记录原因并返回 None，由调用方继续画面分析。"""
+    if path is None:
+        return None
+    result, why = subtitles.result_from_file(path, kind=kind)
+    if result is None:
+        notes.extend(why)
+        log(f"[subtitles] 已跳过 '{path.name}'：{' / '.join(why)}")
+        return None
+    _log_adopted(f"字幕 '{path.name}'", result)
+    return add_notes(result, notes)
 
 
-def _subtitle_transcript(explicit: Path | None,
-                         sidecars: list[subtitles.Candidate], tracks: list[dict],
-                         duration: float, notes: list[str],
-                         target: str | None) -> dict | None:
-    """依次尝试显式字幕或统一排序的外置/内嵌候选；全部不可用时返回 None。原地追加 notes，让拒绝原因保留到空对白结果中。"""
-    if explicit is not None:
-        # 明确指定文件时，不以自动候选的质量门槛拒绝，但仍记录质量说明。
-        result, why = subtitles.result_from_file(explicit, duration, kind="explicit",
-                                                 enforce_quality=False)
-        if result is None:
-            # 此处仅处理无法读取或没有对白的显式文件；必须停止，不能悄悄换用其他来源。
-            raise CliError(EXIT_INPUT, "transcript-rejected",
-                           f"无法使用 --transcript 指定的字幕：{' / '.join(why)}",
-                           hint="请指定其他字幕文件；如需自动查找，"
-                                "请不带 --transcript 运行；如需完全忽略字幕，"
-                                "请使用 --no-subtitles",
-                           details={"path": str(explicit), "notes": why})
-        for note in why:
-            if note.startswith(subtitles.WAIVED):
-                log(f"[subtitles] 警告：{note}")
-        _log_adopted(f"指定的字幕 '{explicit.name}'", result)
-        return add_notes(result, notes)
+def _read_embedded(tracks: list[dict], duration: float,
+                   notes: list[str]) -> dict | None:
+    """按轨道顺序读取 split 已提取的文本字幕轨，取第一条有对白的轨道。
 
-    embedded, unusable = subtitles.embedded_candidates(tracks)
-    notes.extend(unusable)
-    ranked = subtitles.rank([*sidecars, *embedded], target)
-    for cand in ranked:
-        result, why = subtitles.result_from_file(cand.path, duration, kind=cand.kind)
-        if result is None:
-            # 拒绝后继续尝试下一候选，保留所有原因，以解释为何采用次优字幕或跳过对白。
-            notes.append(f"{cand.label}: {' / '.join(why)}")
-            log(f"[subtitles] 已拒绝 {cand.label}：{' / '.join(why)}")
+位图与 forced 轨已在 split 阶段标记 skipped，这里只跳过不可用项并保留原因。"""
+    for entry in tracks:
+        label = f"内嵌字幕轨 {entry['track']}（{entry['codec']}）"
+        if entry["skipped"] or not entry["path"]:
+            notes.append(f"{label}：{entry['skipped'] or '没有提取出的文件'}")
             continue
-        if cand.kind == "embedded":
-            # 轨编号及声明语言来自容器，只存在于 split 的记录中；补充到结果，才能追溯原始字幕轨。
-            result["source"]["track"] = cand.track
-            result["source"]["language"] = cand.language
-        notes.extend(subtitles.choice_notes(cand, ranked, target))
-        _log_adopted(cand.label, result)
-        return add_notes(result, [*cand.notes, *notes])
+        result, why = subtitles.result_from_file(
+            Path(entry["path"]), kind="embedded")
+        if result is None:
+            notes.extend(f"{label}：{note}" for note in why)
+            continue
+        result["source"]["track"] = entry["track"]
+        result["source"]["language"] = subtitles.language_of(
+            Path(entry["path"])) or entry["language"]
+        notes.extend(entry["notes"])
+        _log_adopted(label, result)
+        return add_notes(result, notes)
     return None
 
 
 def _log_adopted(label: str, result: dict) -> None:
-    """记录采用的候选名称，明确混合来源中的实际选择。"""
-    source = result["source"]
+    """记录采用的来源与对白条数。"""
     log(f"[subtitles] 已采用 {label} 作为转录 "
-        f"（{source['n_cues']} 条字幕，覆盖率 {source['coverage']:.0%}）")
+        f"（{result['source']['n_cues']} 条字幕）")
 
 
 def _video_resource(state: dict, original: Path) -> Path:
@@ -528,7 +482,7 @@ def cmd_subtitles(args) -> int:
     run_split(video, out_dir)  # 幂等执行：阶段未完成时才运行。
     r = run_subtitles(video, out_dir,
                        force=args.force, transcript=args.transcript,
-                       no_subtitles=args.no_subtitles, sub_lang=args.sub_lang)
+                       no_subtitles=args.no_subtitles)
     emit({"ok": True, "out_dir": str(out_dir), **r,
           "next": next_step(video, out_dir)})
     return EXIT_OK
@@ -567,8 +521,7 @@ def cmd_analyze(args) -> int:
         return EXIT_OK
 
     stages.append(run_subtitles(video, out_dir, transcript=args.transcript,
-                                 no_subtitles=args.no_subtitles,
-                                 sub_lang=args.sub_lang))
+                                 no_subtitles=args.no_subtitles))
     if args.until == "subtitles":
         emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
               "next": next_step(video, out_dir)})
@@ -781,12 +734,8 @@ def _add_video(sp: argparse.ArgumentParser) -> None:
 def _add_subtitle_options(sp: argparse.ArgumentParser) -> None:
     """配置已有字幕的读取方式。"""
     sp.add_argument("--transcript", type=Path, default=None, metavar="PATH",
-                    help="使用此字幕文件作为转录（.srt/.vtt/.smi）。由于是明确指定，"
-                         "即使是强制字幕或自动生成字幕也会采用，仅记录相关原因。"
-                         "若文件无法读取，则报错停止，不会切换到其他来源")
-    sp.add_argument("--sub-lang", metavar="CODE", default=None,
-                    help="字幕语言代码（默认：系统区域设置；未设置时不限语言）。"
-                         "仅用于对外置字幕和内嵌字幕轨排序")
+                    help="使用此字幕文件作为转录（.srt/.vtt/.smi）。不指定时读取视频旁"
+                         "第一条字幕文件；都没有则只分析画面。")
     sp.add_argument("--no-subtitles", action="store_true",
                     help="忽略已有字幕，仅分析画面")
 

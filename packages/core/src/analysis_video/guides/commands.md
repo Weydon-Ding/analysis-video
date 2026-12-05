@@ -6,7 +6,7 @@
 
 ```text
 analysis-video analyze <video> [--out DIR]
-    [--transcript PATH] [--sub-lang CODE] [--no-subtitles]
+    [--transcript PATH] [--no-subtitles]
     [--range A-B ...] [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
     [--sharpness-threshold F] [--dedup-threshold PERCENT]
@@ -32,7 +32,7 @@ analysis-video split <video> [--out DIR]
 
 ```text
 analysis-video subtitles <video> [--out DIR] [--transcript PATH]
-    [--sub-lang CODE] [--no-subtitles] [--force]
+    [--no-subtitles] [--force]
 ```
 
 必要时先执行 split。读取已有字幕，结果写入 `transcript.json`；没有可用字幕时写入空对白。`--force` 强制重做；实际写入新转录后会取消 frames 的完成标记，但保留旧产物，需继续运行 `frames` 或 `analyze`。

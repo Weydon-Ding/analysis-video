@@ -6,7 +6,6 @@ from .presets import guide_table
 from .frames import (DEFAULT_ANCHOR_THRESHOLD, DEFAULT_CUT_AREA_THRESHOLD,
                      DEFAULT_RATE_THRESHOLD, RECOMMENDED_CUT_AREA_THRESHOLD)
 from .review import MAX_BYTES as REVIEW_MAX_BYTES
-from .subtitles import MAX_ROLLUP, MIN_COVERAGE, MIN_CUES
 
 TOPICS = ("workflow", "commands", "subtitles", "translations",
           "frames", "outputs", "troubleshooting")
@@ -21,10 +20,6 @@ _VALUES = {
     "@READ_LONG_EDGE@": f"`{READ_LONG_EDGE}`",
     "@REVIEW_MAX@": (f"{REVIEW_MAX_BYTES // 1024}KB" if REVIEW_MAX_BYTES < 1 << 20
                      else f"{REVIEW_MAX_BYTES / (1 << 20):g}MB"),
-    # 字幕拒绝阈值同样从常量注入；这些判定线不是 CLI 参数，文档必须准确解释字幕为何被拒绝。
-    "@MIN_CUES@": f"{MIN_CUES}",
-    "@MIN_COVERAGE@": f"{MIN_COVERAGE:.0%}",
-    "@MAX_ROLLUP@": f"{MAX_ROLLUP:.0%}",
 }
 
 
