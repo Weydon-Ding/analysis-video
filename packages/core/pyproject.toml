@@ -36,8 +36,10 @@ classifiers = [
 dependencies = [
     "numpy>=1.26",
     "av>=13",
-    # 固定有 headless extra 的 0.6.x；0.7 起硬依赖带 GUI 的 OpenCV，避免普通 pip 用户安装多余 GUI 库。
-    "scenedetect[opencv-headless]>=0.6.4,<0.7",
+    # frames.py 直接 import cv2 计算清晰度，须显式声明；headless 版本不携带 GUI 库。
+    "opencv-python-headless>=4.8",
+    # 固定 0.6.x；0.7 起硬依赖带 GUI 的 opencv-python，会让普通 pip 用户安装多余 GUI 库。
+    "scenedetect>=0.6.4,<0.7",
     "scikit-image>=0.24",
     "Pillow>=10",
 ]

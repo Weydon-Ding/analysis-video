@@ -11,7 +11,7 @@ uv sync --all-packages
 uv run --package analysis-video pytest packages/core/tests
 ```
 
-工作区默认开发组提供 pytest、PyYAML；核心开发组包含可视化依赖；测试使用合成视频和字幕，不下载语音模型。只改文档时，已有可用环境可直接运行测试，无需反复同步。
+工作区默认开发组提供 pytest、PyYAML；核心包依赖已在 `packages/core/pyproject.toml` 声明；测试使用合成视频和字幕，不下载语音模型。只改文档时，已有可用环境可直接运行测试，无需反复同步。
 
 Web 报告的 HTML 与 JavaScript 位于核心包 `templates/`，导出时内嵌为单文件。标记与评估逻辑用 Node.js 20+ 的内置测试运行器验证，无 npm 项目依赖：
 
