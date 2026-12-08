@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .detect.view import cache_key
+
 
 MAX_POINTS = 1600
 SCHEMA = "signals/2"
@@ -43,6 +45,7 @@ def load(unit: Path, window: list[float], *, full_signals: bool = False) -> tupl
         with np.load(cache, allow_pickle=False) as data:
             if str(data.get("schema", "")) != SCHEMA:
                 raise ValueError("信号缓存版本不受支持")
+            measured_view = str(data.get("view_key", ""))
             arrays = [np.asarray(data[name], dtype=np.float64)
                       for name in ("time_series", "anchor_series", "rate_series", "area_series")]
             times, anchor, rate, area = arrays
@@ -73,6 +76,8 @@ def load(unit: Path, window: list[float], *, full_signals: bool = False) -> tupl
                         and b >= start and a <= end):
                     events.append({"start": max(float(a), start), "end": min(float(b), end),
                                    "signals": [s for s in event.get("signals", []) if isinstance(s, str)]})
+        if measured_view != cache_key(params.get("detection_view")):
+            raise ValueError("信号缓存与当前取帧记录的检测区域不一致")
         thresholds = {}
         for key, source in (("anchor", "anchor_threshold"), ("rate", "rate_threshold"),
                             ("area", "cut_area_threshold")):

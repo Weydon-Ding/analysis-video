@@ -13,6 +13,7 @@ import tempfile
 from PIL import Image
 
 from . import budget, manifest, report_chapters, report_curves, report_media, report_review, report_subtitles, report_translations
+from .detect.view import MASK_NAME
 
 
 TEMPLATE = Path(__file__).resolve().parent / "templates/analysis-report.html"
@@ -98,15 +99,20 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
         chapter["image"] = candidates[0]["image"] if candidates else None
     subtitle_tracks, subtitle_warnings = report_subtitles.load(unit, Path(metadata["source"]["file"]))
     signal_curves, signal_warnings = report_curves.load(unit, [start, end], full_signals=full_signals)
+    params = (diagnostics or {}).get("params", metadata.get("params", {}))
+    mask = unit / MASK_NAME
+    mask_image = ("data:image/png;base64," + base64.b64encode(mask.read_bytes()).decode("ascii")
+                  if params.get("detection_view") and mask.is_file() else None)
     review_key, review_flags, review_warnings = report_review.load(unit, metadata["source"])
     return {"title": Path(metadata["source"]["file"]).name,
             "media": report_media.load(metadata["source"]),
             "subtitleTracks": subtitle_tracks, "subtitleWarnings": subtitle_warnings,
             "signalCurves": signal_curves, "signalWarnings": signal_warnings,
+            "detectionMask": mask_image,
             "reviewKey": review_key, "reviewFlags": review_flags, "reviewWarnings": review_warnings,
             "duration": metadata["source"]["duration"], "window": [start, end],
             "sections": sections, "records": records, "images": images,
-            "segments": segments, "params": (diagnostics or {}).get("params", metadata.get("params", {})),
+            "segments": segments, "params": params,
             "translations": translations, "translationWarnings": warnings,
             "chapters": chapters, "chapterSource": chapter_source, "chapterWarnings": chapter_warnings,
             "transcriptSource": metadata["transcript"].get("backend", "未知"),

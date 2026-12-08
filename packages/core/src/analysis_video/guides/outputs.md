@@ -11,6 +11,7 @@
 ├── translations/          # 可选独立译文，供 HTML 展示
 ├── detect_signals.npz     # 信号缓存
 ├── detect_adaptive.json   # 检测缓存
+├── detection-mask.png     # 显式检测范围预览（仅启用时生成）
 ├── context.md            # 全片画面、时间与对白
 ├── report.html           # HTML 查看页
 ├── review.md             # Agent 提交的分析

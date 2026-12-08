@@ -7,6 +7,7 @@
 ```text
 analysis-video analyze <video> [--out DIR]
     [--transcript PATH] [--no-subtitles]
+    [--roi x1,y1,x2,y2] [--exclude x1,y1,x2,y2 ...]
     [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
     [--sharpness-threshold F] [--dedup-threshold PERCENT]
@@ -41,6 +42,7 @@ analysis-video subtitles <video> [--out DIR] [--transcript PATH]
 
 ```text
 analysis-video frames <video> [--out DIR]
+    [--roi x1,y1,x2,y2] [--exclude x1,y1,x2,y2 ...]
     [--anchor-threshold F] [--rate-threshold F] [--cut-area-threshold F]
     [--read-long-edge PIXELS] [--sharpness-threshold F]
     [--dedup-threshold PERCENT] [--dedup-window FRAMES] [--video-type TYPE]

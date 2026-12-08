@@ -9,6 +9,7 @@ import numpy as np
 
 from .. import media
 from . import overlay
+from .view import DetectionView, gray_options
 
 # 切换面积的灰度差阈值为 25/255，高于编码噪声，低于笔迹与背景差（约 43），以完整捕捉页面切换。
 CUT_DELTA = 25.0
@@ -30,12 +31,13 @@ def scan_rows(video_path: Path) -> np.ndarray:
 
 def measure(video_path: Path, band: tuple[float, float], *,
             anchor_threshold: float, rate_threshold: float,
-            cut_area_threshold: float) -> dict:
+            cut_area_threshold: float, view: DetectionView | None = None) -> dict:
     """第二遍扫描：在正文区域测量三条时间序列。
 
 切换后须在线更新锚点，防止 anchor_diff 持续饱和。更新点是超过阈值后首次趋于稳定的帧，避免以转场混合帧为基准。更新只属于信号内部状态，不决定事件。"""
     fps = media.get_fps(video_path)
-    it = media.decode_gray_frames(video_path)
+    it = (media.decode_gray_frames(video_path, **gray_options())
+          if view is not None else media.decode_gray_frames(video_path))
 
     times: list[float] = []
     anchor_series: list[float] = [0.0]
@@ -54,14 +56,15 @@ def measure(video_path: Path, band: tuple[float, float], *,
         return empty()
 
     times.append(t0 if t0 is not None else 0.0)
-    anchor = overlay.crop(first, band)
+    mask = view.mask(first.shape) if view is not None else None
+    anchor = first[mask] if mask is not None else overlay.crop(first, band)
     prev = anchor
     unsettled = False  # 超过阈值后尚未稳定。
     i = 0
     for t, raw in it:
         i += 1
         times.append(t if t is not None else i / fps)
-        f = overlay.crop(raw, band)
+        f = raw[mask] if mask is not None else overlay.crop(raw, band)
         delta = np.abs(f - prev)
         anchor_diff = float(np.abs(f - anchor).mean()) / 255.0
         inst_diff = float(delta.mean()) / 255.0

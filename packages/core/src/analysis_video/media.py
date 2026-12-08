@@ -27,7 +27,8 @@ def get_fps(path: Path) -> float:
         return float(rate)
 
 
-def decode_gray_frames(path: Path, w: int = 64, h: int = 36) -> Iterator[tuple[float | None, np.ndarray]]:
+def decode_gray_frames(path: Path, w: int = 64, h: int = 36, *,
+                       interpolation: str = "BICUBIC") -> Iterator[tuple[float | None, np.ndarray]]:
     """流式产出（PTS 秒，float32 灰度数组），不全量载入。
 
 检测只保留锚点和上一帧，内存不随时长增长。必须使用真实 PTS；编号除以平均帧率会在 VFR 或非零 start_time 视频中截错画面。"""
@@ -35,7 +36,7 @@ def decode_gray_frames(path: Path, w: int = 64, h: int = 36) -> Iterator[tuple[f
         stream = c.streams.video[0]
         stream.thread_type = "AUTO"
         for frame in c.decode(stream):
-            g = frame.reformat(width=w, height=h, format="gray", interpolation="BICUBIC")
+            g = frame.reformat(width=w, height=h, format="gray", interpolation=interpolation)
             yield frame.time, g.to_ndarray().astype(np.float32)
 
 
@@ -80,12 +81,13 @@ def extract_frame(path: Path, time_s: float, out_path: Path, quality: int = 90,
     return size if out_path.exists() else None
 
 
-def extract_gray_array(path: Path, time_s: float, w: int = 200, h: int = 112) -> np.ndarray | None:
+def extract_gray_array(path: Path, time_s: float, w: int = 200, h: int = 112, *,
+                       interpolation: str = "BICUBIC") -> np.ndarray | None:
     with av.open(str(path)) as c:
         frame = _frame_at(c, time_s)
         if frame is None:
             return None
-        return frame.reformat(width=w, height=h, format="gray", interpolation="BICUBIC").to_ndarray()
+        return frame.reformat(width=w, height=h, format="gray", interpolation=interpolation).to_ndarray()
 
 
 def yavg(img_path: Path) -> float:

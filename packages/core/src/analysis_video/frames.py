@@ -13,6 +13,7 @@ from skimage.metrics import structural_similarity as ssim
 
 from . import budget, media
 from .detect import adaptive, events as events_mod, overlay, signals
+from .detect.view import DetectionView, MASK_NAME, SIGNAL_SHAPE, cache_key, gray_options
 from .errors import log
 
 # 使用实际 PTS 映射帧编号的 adaptive 缓存版本；v1 使用声明帧率近似。
@@ -40,13 +41,20 @@ CUT_RESET_THRESHOLD = 0.02
 RATE_SETTLE_THRESHOLD = 0.0015
 
 
-def sharpness_score(img_path: Path, band: tuple[float, float] = (0.0, 1.0)) -> float:
+def sharpness_score(img_path: Path, band: tuple[float, float] = (0.0, 1.0), *,
+                    view: DetectionView | None = None) -> float:
     """原分辨率正文区域的灰度拉普拉斯方差；分数受分辨率和纹理影响。"""
     with adaptive._without_avdevice_noise():
         import cv2
     with Image.open(img_path) as image:
         rgb = np.asarray(image.convert("RGB"))
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    if view is not None:
+        mask = view.mask(gray.shape).astype(np.uint8)
+        kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+        interior = cv2.erode(mask, kernel).astype(bool)
+        values = cv2.Laplacian(gray, cv2.CV_64F)[interior]
+        return float(values.var()) if values.size else 0.0
     return float(cv2.Laplacian(overlay.crop(gray, band), cv2.CV_64F).var())
 
 
@@ -66,56 +74,62 @@ def _dedup_signature(img_path: Path) -> np.ndarray:
 
 def _dedup_difference(a: np.ndarray, b: np.ndarray) -> float:
     """返回有明显 RGB 变化的网格比例，取值为 0~100。"""
-    changed = np.max(np.abs(a - b), axis=2) > DEDUP_PIXEL_TOLERANCE
+    changed = np.max(np.abs(a - b), axis=-1) > DEDUP_PIXEL_TOLERANCE
     return float(np.mean(changed) * 100.0)
 
 
 def _pair_changed(video_path: Path, t_pre: float, t_trigger: float,
-                  threshold: float, band: tuple[float, float] = (0.0, 1.0)) -> bool:
+                  threshold: float, band: tuple[float, float] = (0.0, 1.0), *,
+                  view: DetectionView | None = None) -> bool:
     """仅比较同一画面开始与结束是否实质相同。
 
 全局去重不能回答该画面内部是否有进展；同一画面的首尾具有相同背景、光照和构图，更适合 SSIM。实测板书有进展时为 0.831~0.849，静态幻灯片超过 0.98；动画仍需依赖阈值判断。"""
-    a = media.extract_gray_array(video_path, t_pre, w=400, h=225)
-    b = media.extract_gray_array(video_path, t_trigger, w=400, h=225)
+    options = gray_options() if view is not None else {"w": 400, "h": 225}
+    a = media.extract_gray_array(video_path, t_pre, **options)
+    b = media.extract_gray_array(video_path, t_trigger, **options)
     if a is None or b is None:
         return True  # 读取失败时保留候选，避免因判定失败丢失信息。
-    return ssim(overlay.crop(a, band), overlay.crop(b, band)) < threshold
+    similarity = (view.similarity(a, b) if view is not None
+                  else ssim(overlay.crop(a, band), overlay.crop(b, band)))
+    return similarity < threshold
 
 
-def _cached_signals(video_path: Path, out_dir: Path) -> dict:
+def _cached_signals(video_path: Path, out_dir: Path, *, view: DetectionView | None = None) -> dict:
     """只缓存时间序列和字幕带，不包含判定阈值；改阈值无需重新解码。"""
     cache = out_dir / "detect_signals.npz"
+    key = cache_key(view.config if view is not None else None)
     if cache.exists():
-        data = np.load(cache)
-        schema = str(data["schema"]) if "schema" in data else ""
-        if schema == SIGNALS_SCHEMA:
-            log("[frames] 复用信号测量缓存（detect_signals.npz）")
-            return {
-                "fps": float(data["fps"]),
-                "band": (float(data["band"][0]), float(data["band"][1])),
-                "time_series": data["time_series"],
-                "anchor_series": data["anchor_series"],
-                "rate_series": data["rate_series"],
-                "area_series": data["area_series"],
-                "anchor_resets": data["anchor_resets"],
-                "row_change_freq": data["row_change_freq"],
-            }
-        log("[frames] 信号测量缓存版本过旧 — 正在重新测量")
+        with np.load(cache, allow_pickle=False) as data:
+            if str(data.get("schema", "")) == SIGNALS_SCHEMA and str(data.get("view_key", "")) == key:
+                log("[frames] 复用信号测量缓存（detect_signals.npz）")
+                return {
+                    "fps": float(data["fps"]),
+                    "band": tuple(map(float, data["band"])),
+                    **{name: data[name] for name in ("time_series", "anchor_series", "rate_series",
+                                                    "area_series", "anchor_resets", "row_change_freq")},
+                }
+        log("[frames] 信号缓存版本或检测区域不匹配 — 正在重新测量")
 
-    log("[frames] 1/2 正在计算固定叠加区域...")
-    freq = signals.scan_rows(video_path)
-    band = overlay.body_band(freq)
+    if view is None:
+        log("[frames] 1/2 正在计算固定叠加区域...")
+        freq = signals.scan_rows(video_path)
+        band = overlay.body_band(freq)
+    else:
+        freq, band = np.zeros(0), overlay.FULL
     if band != overlay.FULL:
         log(f"[frames] 检测到固定叠加条带 — 仅测量正文纵向 {band[0]:.0%}~{band[1]:.0%} 区域")
-    else:
+    elif view is None:
         log("[frames] 无固定叠加条带 — 测量整个画面")
-    log("[frames] 2/2 正在测量信号...")
+    else:
+        log("[frames] 使用显式检测区域 — 不自动识别固定叠加条带")
+    log("[frames] 正在测量信号...")
     r = signals.measure(video_path, band, anchor_threshold=ANCHOR_RESET_THRESHOLD,
                         rate_threshold=RATE_SETTLE_THRESHOLD,
-                        cut_area_threshold=CUT_RESET_THRESHOLD)
+                        cut_area_threshold=CUT_RESET_THRESHOLD,
+                        **({"view": view} if view is not None else {}))
     r["row_change_freq"] = freq
     np.savez_compressed(
-        cache, schema=SIGNALS_SCHEMA, fps=r["fps"], band=np.array(band),
+        cache, schema=SIGNALS_SCHEMA, view_key=key, fps=r["fps"], band=np.array(band),
         time_series=r["time_series"], anchor_series=r["anchor_series"],
         rate_series=r["rate_series"], area_series=r["area_series"],
         # 保存锚点更新位置，以区分图中锯齿来自画面恢复还是参照改变。
@@ -147,6 +161,14 @@ def _cached_adaptive(video_path: Path, out_dir: Path, duration: float,
     return entries
 
 
+def view_event_sources(view: DetectionView, event_sources=DEFAULT_EVENT_SOURCES) -> tuple[str, ...]:
+    view.validate()
+    sources = tuple(source for source in event_sources if source != "adaptive")
+    if not sources:
+        raise ValueError("检测区域不能与仅支持全画面的 AdaptiveDetector（如 dynamic_person）同时使用")
+    return sources
+
+
 def build_frames(video_path: Path, out_dir: Path, *,
                  anchor_threshold: float = DEFAULT_ANCHOR_THRESHOLD,
                  rate_threshold: float = DEFAULT_RATE_THRESHOLD,
@@ -157,7 +179,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
                  pair_dup_threshold: float = 0.93,
                  sharpness_threshold: float | None = None,
                  dedup_threshold: float | None = None,
-                 dedup_window: int = DEFAULT_DEDUP_WINDOW) -> dict:
+                 dedup_window: int = DEFAULT_DEDUP_WINDOW,
+                 view: DetectionView | None = None) -> dict:
     """在分析目录中测量全片信号并生成关键帧。"""
     if sharpness_threshold is not None and (
             not math.isfinite(sharpness_threshold) or sharpness_threshold < 0):
@@ -167,6 +190,9 @@ def build_frames(video_path: Path, out_dir: Path, *,
         raise ValueError("dedup_threshold 必须是非负有限数值")
     if type(dedup_window) is not int or dedup_window <= 0:
         raise ValueError("dedup_window 必须是正整数")
+    view_options = {"view": view} if view is not None else {}
+    if view is not None:
+        event_sources = view_event_sources(view, event_sources)
     frames_dir = out_dir / "frames"
     rejected_dir = frames_dir / "rejected"
     read_dir = out_dir / budget.READ_DIRNAME
@@ -176,15 +202,16 @@ def build_frames(video_path: Path, out_dir: Path, *,
 
     duration = media.get_duration(video_path)
 
-    measured = _cached_signals(video_path, out_dir)
+    measured = _cached_signals(video_path, out_dir, **view_options)
     fps = measured["fps"]
     time_series = measured["time_series"]
     band = measured["band"]
 
     # 第一阶段确定事件时间：默认合并三种信号峰值与 AdaptiveDetector 候选；
     # 视频类型预设可以只启用适合该类画面的事件源。
-    adaptive_times = [e["detected_at"] for e in
-                      _cached_adaptive(video_path, out_dir, duration, time_series)]
+    adaptive_times = ([e["detected_at"] for e in
+                       _cached_adaptive(video_path, out_dir, duration, time_series)]
+                      if view is None else [])
     found = events_mod.find(
         measured, anchor_threshold=anchor_threshold, rate_threshold=rate_threshold,
         cut_area_threshold=cut_area_threshold, extra_times=adaptive_times,
@@ -201,7 +228,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
         return {"time": time, "detected_at": detected_at, "sources": [source]}
 
     # 第二阶段在事件附近选择新画面开始和旧画面消失前的完整状态。区间首屏没有区间内转场信号，必须显式加入初始种子。
-    initial_t = adaptive.pick_stable_time(video_path, 0.0, duration, offset=0.5)
+    initial_t = adaptive.pick_stable_time(video_path, 0.0, duration, offset=0.5, **view_options)
     candidates = [new_candidate(initial_t, 0.0, "initial")]
 
     n_same = 0
@@ -210,7 +237,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
         t_end = e["before_time"]
         # 将结束状态与本画面开始状态比较；静态幻灯片无需保留两张。
         if t_end - screen_start > 1.0 / max(fps, 1.0):
-            if _pair_changed(video_path, screen_start, t_end, pair_dup_threshold, band):
+            if _pair_changed(video_path, screen_start, t_end, pair_dup_threshold, band, **view_options):
                 candidates.append(new_candidate(t_end, e["time"], "screen-end"))
             else:
                 n_same += 1
@@ -249,12 +276,19 @@ def build_frames(video_path: Path, out_dir: Path, *,
             read_img.unlink(missing_ok=True)
             records.append(c)
             return
-        area = overlay.content_area(overlay.crop(_gray_for_compare(img), band))
+        if view is None:
+            pixels = overlay.crop(_gray_for_compare(img), band)
+            rgb = None
+        else:
+            with Image.open(img) as image:
+                rgb = np.asarray(image.convert("RGB").resize(SIGNAL_SHAPE[::-1], Image.Resampling.NEAREST))
+            pixels = np.asarray(Image.fromarray(rgb).convert("L"))[view.mask(SIGNAL_SHAPE)]
+        area = overlay.content_area(pixels)
         c["yavg"] = round(media.yavg(img), 2)
         c["content_area"] = round(area, 4)
         reject_reason = None
         if sharpness_threshold is not None:
-            score = sharpness_score(img, band)
+            score = sharpness_score(img, band, **view_options)
             c["sharpness"] = score
             if score < sharpness_threshold:
                 reject_reason = f"sharpness(<{sharpness_threshold})"
@@ -262,7 +296,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
             reject_reason = f"blank(<={blank_area_threshold})"
         signature = None
         if reject_reason is None and dedup_threshold is not None:
-            signature = _dedup_signature(img)
+            signature = (_dedup_signature(img) if rgb is None
+                         else rgb[view.mask(SIGNAL_SHAPE)].astype(np.int16))
             distance = min((_dedup_difference(signature, previous)
                             for previous in recent_signatures), default=None)
             if distance is not None:
@@ -292,6 +327,12 @@ def build_frames(video_path: Path, out_dir: Path, *,
 
     records.sort(key=lambda r: r["time"])
 
+    mask_path = out_dir / MASK_NAME
+    if view is None:
+        mask_path.unlink(missing_ok=True)
+    else:
+        view.render(mask_path)
+
     images = budget.summary(read_sizes, read_long_edge)
     log(f"[frames] 完成：保留 {len(accepted)} 帧 / 淘汰 {len(records) - len(accepted)} 帧 "
         f"— 阅读副本 {images['count']} 张 ≈ {images['tokens']:,} token")
@@ -309,5 +350,6 @@ def build_frames(video_path: Path, out_dir: Path, *,
             "dedup_threshold": dedup_threshold,
             "dedup_window": dedup_window,
             "body_band": [round(band[0], 3), round(band[1], 3)],
+            **({"detection_view": view.config} if view is not None else {}),
         },
     }

@@ -86,14 +86,17 @@ class AdaptiveTimebaseError(RuntimeError):
 
 def pick_stable_time(video_path: Path, t0: float, duration: float,
                      offset: float = 1.5, retry_offset: float = 1.0,
-                     ssim_threshold: float = 0.97) -> float:
+                     ssim_threshold: float = 0.97, *, view=None) -> float:
     from skimage.metrics import structural_similarity as ssim
+    from .view import gray_options
 
     t = min(t0 + offset, duration - 0.05)
-    a = media.extract_gray_array(video_path, t)
+    options = gray_options() if view is not None else {}
+    a = media.extract_gray_array(video_path, t, **options)
     t_next = min(t + 0.5, duration - 0.02)
-    b = media.extract_gray_array(video_path, t_next)
+    b = media.extract_gray_array(video_path, t_next, **options)
     if a is not None and b is not None and a.shape == b.shape:
-        if ssim(a, b) < ssim_threshold:
+        similarity = view.similarity(a, b) if view is not None else ssim(a, b)
+        if similarity < ssim_threshold:
             return min(t0 + offset + retry_offset, duration - 0.05)
     return t

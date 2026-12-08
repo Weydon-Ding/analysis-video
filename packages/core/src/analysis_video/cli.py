@@ -21,6 +21,7 @@ from . import frames as frames_mod
 from . import split as split_mod
 from . import presets, report, review
 from .agent_guide import GUIDE, TOPICS, render as render_guide
+from .detect.view import DetectionView, MASK_NAME, parse_rect
 from .installation import requirement
 from .errors import EXIT_DEPS, EXIT_INPUT, EXIT_OK, CliError, emit, log
 from . import subtitles
@@ -246,6 +247,14 @@ def run_frames(video: Path, out_dir: Path, thresholds: dict | None = None) -> di
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
     manifest.require_done(state, "split", stage_hint("split", video, out_dir))
+    frame_params = dict(thresholds or {})
+    video_type = frame_params.pop("video_type", None)
+    view = frame_params.get("view")
+    if view is not None:
+        try:
+            frames_mod.view_event_sources(view, frame_params.get("event_sources", frames_mod.DEFAULT_EVENT_SOURCES))
+        except ValueError as exc:
+            raise CliError(EXIT_INPUT, "invalid-detection-view", str(exc)) from exc
     if not manifest.is_done(state, "subtitles"):
         run_subtitles(video, out_dir)
         state = manifest.load_state(out_dir)
@@ -260,8 +269,6 @@ def run_frames(video: Path, out_dir: Path, thresholds: dict | None = None) -> di
             if directory.resolve() != out_dir.resolve() / directory.name or directory.is_symlink():
                 raise CliError(EXIT_INPUT, "unsafe-output-directory", f"不是分析目录内的普通目录：{directory}")
             shutil.rmtree(directory)
-    frame_params = dict(thresholds or {})
-    video_type = frame_params.pop("video_type", None)
     build = frames_mod.build_frames(video_src, out_dir, **frame_params)
     if video_type is not None:
         build["params"]["video_type"] = video_type
@@ -276,6 +283,8 @@ def run_frames(video: Path, out_dir: Path, thresholds: dict | None = None) -> di
     ctx = context.write(out_dir, metadata, video.name)
     result = {"context": str(ctx), "n_screens": len(screens), "n_frames": len(metadata["frames"]),
               "n_rejected": sum(record["status"] == "rejected" for record in build["records"]), **_refresh_report(out_dir)}
+    if view is not None:
+        result["detection_mask"] = str(out_dir / MASK_NAME)
     manifest.mark_done(state, "frames", {})
     manifest.save_state(out_dir, state)
     return {"stage": "frames", "skipped": False, **result}
@@ -353,7 +362,11 @@ def run_frame_at(video: Path, out_dir: Path, at: float, reason: str) -> dict:
 
     # 按需提取也应用稳定性和质量检查，但明确请求只警告、不拒绝。
     video_src = _video_resource(state, video)
-    stable = adaptive.pick_stable_time(video_src, at, duration, offset=0.3)
+    details_path = out_dir / "frames.json"
+    details = json.loads(details_path.read_text(encoding="utf-8")) if details_path.is_file() else {}
+    config = details.get("params", {}).get("detection_view")
+    options = {"view": DetectionView.from_config(config)} if config is not None else {}
+    stable = adaptive.pick_stable_time(video_src, at, duration, offset=0.3, **options)
     img = req_dir / f"req_{stable:07.2f}.jpg"
     # 按需提取保持原始分辨率，因为用户通常为了精查而指定单帧。阅读副本解决的是批量图片成本问题；该单帧不计入 images，需另在结果中报告其成本。
     size = media.extract_frame(video_src, stable, img)
@@ -434,6 +447,7 @@ def cmd_frame(args) -> int:
 
 def cmd_analyze(args) -> int:
     video, out_dir = resolve_target(args)
+    params = _thresholds(args) if args.until == "frames" else None
     stages = [run_split(video, out_dir)]
     if args.until == "split":
         emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
@@ -447,7 +461,7 @@ def cmd_analyze(args) -> int:
               "next": next_step(video, out_dir)})
         return EXIT_OK
 
-    stages.append(run_frames(video, out_dir, _thresholds(args)))
+    stages.append(run_frames(video, out_dir, params))
     emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
           "context": str(out_dir / "context.md"), "next": next_step(video, out_dir)})
     return EXIT_OK
@@ -676,7 +690,18 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _rectangle(value: str):
+    try:
+        return parse_rect(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _add_thresholds(sp: argparse.ArgumentParser) -> None:
+    sp.add_argument("--roi", type=_rectangle, action="append", default=[], metavar="x1,y1,x2,y2",
+                    help="一个归一化关注矩形；未指定时从全画面开始")
+    sp.add_argument("--exclude", type=_rectangle, action="append", default=[], metavar="x1,y1,x2,y2",
+                    help="归一化排除矩形；可重复指定")
     sp.add_argument("--video-type", choices=tuple(presets.PRESETS), default=None,
                     help="视频类型预设；未指定时沿用默认参数，不自动分类。"
                          "显式参数优先于预设。" + "；".join(
@@ -709,7 +734,17 @@ def _thresholds(args) -> dict:
     out["sharpness_threshold"] = args.sharpness_threshold
     out["dedup_threshold"] = args.dedup_threshold
     out["dedup_window"] = args.dedup_window
-    return presets.resolve(args.video_type, out)
+    params = presets.resolve(args.video_type, out)
+    if args.roi or args.exclude:
+        try:
+            if len(args.roi) > 1:
+                raise ValueError("--roi 只能指定一次")
+            view = DetectionView(*args.roi, exclude=tuple(args.exclude))
+            frames_mod.view_event_sources(view, params.get("event_sources", frames_mod.DEFAULT_EVENT_SOURCES))
+        except ValueError as exc:
+            raise CliError(EXIT_INPUT, "invalid-detection-view", str(exc)) from exc
+        params["view"] = view
+    return params
 
 
 def build_parser() -> argparse.ArgumentParser:
