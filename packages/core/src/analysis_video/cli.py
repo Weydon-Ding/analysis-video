@@ -2,7 +2,7 @@
 
 帧提取仅依据画面变化。旧版 points.json 允许 Agent 仅凭转录挑选时间点，与视觉检测竞争；现有 context.md 已覆盖全部画面和对白，无需预先挑选。读完图文后如需精查，可用 frame --at。
 
-多次 --range 会在 runs/ 下生成相互独立、可重叠的分析单元；split、subtitles 和检测缓存为整段视频共用。对白只读取已有字幕，没有可用字幕时继续画面分析。字幕时间边界不参与画面检测，避免再次引入基于文字的第二套提取标准。
+全片分析的产物直接保存在分析目录。对白只读取已有字幕，没有可用字幕时继续画面分析。字幕时间边界不参与画面检测，避免再次引入基于文字的第二套提取标准。
 
 除 agent-guide 外，stdout 仅输出一个 JSON；日志写入 stderr。state.json 支持重试与断点继续。"""
 import argparse
@@ -10,12 +10,12 @@ import json
 import math
 import os
 import shlex
+import shutil
 import sys
 from importlib.util import find_spec
 from pathlib import Path
 
-from . import (__version__, align, budget, context, errors, manifest, media,
-               runs)
+from . import (__version__, align, budget, context, errors, manifest, media)
 from . import clean as clean_mod
 from . import frames as frames_mod
 from . import split as split_mod
@@ -56,66 +56,34 @@ def next_step(video: Path, out_dir: Path) -> dict:
     state = manifest.load_state(out_dir)
     for stage in ("split", "subtitles", "frames"):
         if not manifest.is_done(state, stage):
-            return {"do": "run", "command": stage_command("analyze", video, out_dir),
+            command = "frames" if stage == "frames" else "analyze"
+            return {"do": "run", "command": stage_command(command, video, out_dir),
                     "why": f"'{stage}' 阶段尚未完成"}
 
-    entries = runs.load_index(out_dir)
-    if not entries:
+    ctx = out_dir / "context.md"
+    meta = out_dir / "metadata.json"
+    if not ctx.is_file() or not meta.is_file() or not (out_dir / "frames.json").is_file():
         return {"do": "run", "command": stage_command("frames", video, out_dir),
-                "why": "缺少图文材料索引，请重新生成"}
-    artifacts = []
-    for entry in entries:
-        unit = out_dir / "runs" / entry["name"]
-        ctx = unit / "context.md"
-        if not ctx.is_file():
-            command = stage_command("frames", video, out_dir)
-            if entry.get("range") is not None:
-                start, end = entry["range"]
-                command += f" --range {start}-{end}"
-            return {"do": "run", "command": command,
-                    "why": f"分析单元 '{entry['name']}' 缺少 context.md"}
-        artifact = {"run": entry["name"], "context": str(ctx)}
-        html = unit / "report.html"
-        sources = [unit / name for name in ("metadata.json", "frames.json")]
-        if not html.is_file() or any(p.is_file() and p.stat().st_mtime_ns > html.stat().st_mtime_ns
-                                     for p in sources):
-            return {"do": "run", "command": stage_command("report", video, out_dir)
-                    + f" --run {entry['name']}",
-                    "why": f"分析单元 '{entry['name']}' 的 report.html 缺失或过期，无需重新解析"}
-        artifact["report"] = str(html)
-        meta = unit / "metadata.json"
-        if meta.exists():
-            try:
-                artifact["cost"] = budget.cost(
-                    json.loads(meta.read_text(encoding="utf-8"))["images"])
-            except (json.JSONDecodeError, KeyError):
-                pass
-        artifacts.append(artifact)
-    pending = []
-    for entry in runs.load_index(out_dir):
-        unit = out_dir / "runs" / entry["name"]
-        st = review.status(out_dir, entry["name"], unit / "context.md")
-        if st["state"] != "current":
-            pending.append((entry, unit, st))
-    if not pending:
-        return {"do": "done",
-                "why": "分析和记录均已完成 — 请回复用户", "artifacts": artifacts}
-
-    entry, unit, st = pending[0]
-    cmd = f"{stage_command('review', video, out_dir)} --run {entry['name']} --write -"
-    step = {"do": "read", "read": [str(unit / "context.md")], "command": cmd,
-            "why": {"missing": "此分析单元尚无分析报告",
-                    "unreadable": "无法读取分析报告的头部 — 请重新撰写",
-                    "stale": "分析报告所依据的 context.md 已发生变化"}[st["state"]],
-            "remaining": [e["name"] for e, _u, _s in pending]}
-    meta = unit / "metadata.json"
-    if meta.exists():
-        # 无需打开 metadata 即可查看成本；成本正是用来决定是否打开图片的。
-        try:
-            step["cost"] = budget.cost(
-                json.loads(meta.read_text(encoding="utf-8"))["images"])
-        except (json.JSONDecodeError, KeyError):
-            pass  # 旧产物在实际读取时由格式检查拒绝。
+                "why": "缺少图文材料，请重新生成"}
+    html = out_dir / "report.html"
+    if not html.is_file() or any(path.stat().st_mtime_ns > html.stat().st_mtime_ns
+                                 for path in (meta, out_dir / "frames.json")):
+        return {"do": "run", "command": stage_command("report", video, out_dir),
+                "why": "report.html 缺失或过期，无需重新解析"}
+    artifacts = {"context": str(ctx), "report": str(html)}
+    try:
+        artifacts["cost"] = budget.cost(json.loads(meta.read_text(encoding="utf-8"))["images"])
+    except (json.JSONDecodeError, KeyError):
+        pass
+    status = review.status(out_dir, ctx)
+    if status["state"] == "current":
+        return {"do": "done", "why": "分析和记录均已完成 — 请回复用户", "artifacts": artifacts}
+    step = {"do": "read", "read": [str(ctx)], "artifacts": artifacts,
+            "command": f"{stage_command('review', video, out_dir)} --write -",
+            "why": {"missing": "尚无分析报告", "unreadable": "无法读取分析报告的头部",
+                    "stale": "分析报告所依据的 context.md 已发生变化"}[status["state"]]}
+    if "cost" in artifacts:
+        step["cost"] = artifacts["cost"]
     return step
 
 
@@ -156,7 +124,12 @@ def run_subtitles(video: Path, out_dir: Path, *,
         prev = state["stages"]["subtitles"]["outputs"]
         if (changed is None and _demand_met(prev, explicit)
                 and state.get("subtitles_disabled", False) == no_subtitles):
-            return _reuse_transcript(prev, duration)
+            try:
+                subtitles.read_selected(prev["subtitle_source"])
+            except CliError as exc:
+                notes.append(str(exc))
+            else:
+                return _reuse_transcript(prev, duration)
     if changed is not None:
         log(f"[subtitles] {changed}")
         notes.append(changed)
@@ -173,21 +146,7 @@ def run_subtitles(video: Path, out_dir: Path, *,
         result = empty_result([*notes, "没有可用字幕，已跳过对白对齐"])
 
     source = result["source"]
-    manifest.write_json_atomic(out_dir / "transcript.json", result)
-    outputs = {
-        "transcript": str(out_dir / "transcript.json"),
-        "backend": result["backend"], "device": result["device"],
-        "model": result["model"],
-        # 沿用产物字段，字幕不使用语音模型。
-        "model_size": None,
-        "n_segments": len(result["segments"]), "n_words": len(result["words"]),
-        # 详细原因存入 transcript.json；结果 JSON 只给结论。
-        "source_kind": source["kind"], "source_path": source["path"],
-        "language": source["language"],
-        "target_language": source["target_language"],
-        "target_language_source": source["target_language_source"],
-        "language_mismatch": False,
-    }
+    outputs = {"subtitle_source": source}
     state["subtitles_disabled"] = no_subtitles
     manifest.mark_done(state, "subtitles", outputs)
     # 新转录会使各单元已对齐的 metadata.json 和 context.md 过期，因此将 frames 标为未完成。文件保留；复用及跳过分支已提前返回，不触发失效。
@@ -198,8 +157,9 @@ def run_subtitles(video: Path, out_dir: Path, *,
 
 def _demand_met(prev: dict, explicit: Path | None) -> bool:
     """检查 --transcript 指定文件是否为已完成转录的实际来源；未指定则通过。"""
-    return explicit is None or (prev["source_kind"] == "explicit"
-                                and prev["source_path"] == str(explicit))
+    source = prev["subtitle_source"]
+    return explicit is None or (source["kind"] == "explicit"
+                                and source["path"] == str(explicit))
 
 
 def _reuse_transcript(prev: dict, duration: float) -> dict:
@@ -282,75 +242,56 @@ def _video_resource(state: dict, original: Path) -> Path:
     return original
 
 
-def run_frames(video: Path, out_dir: Path, ranges: list[str] | None = None,
-               thresholds: dict | None = None) -> dict:
-    """每个时间段创建独立分析单元，未指定则创建 full。阈值只参与判定，不进入信号缓存，因此修改阈值无需重新解码全片。"""
+def run_frames(video: Path, out_dir: Path, thresholds: dict | None = None) -> dict:
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
     manifest.require_done(state, "split", stage_hint("split", video, out_dir))
     if not manifest.is_done(state, "subtitles"):
         run_subtitles(video, out_dir)
         state = manifest.load_state(out_dir)
-
-    transcript = json.loads((out_dir / "transcript.json").read_text(encoding="utf-8"))
+    source = state["stages"]["subtitles"]["outputs"]["subtitle_source"]
+    transcript = subtitles.read_selected(source)
+    transcript["source"] = source
     video_src = _video_resource(state, video)
-    duration = media.get_duration(video_src)
-    units = runs.resolve(ranges, duration)
-
-    made = []
-    for rng in units:
-        made.append(_run_unit(video, video_src, out_dir, rng, transcript,
-                              duration, thresholds or {}))
-    entries = runs.merge_index(out_dir, made)
-    index = context.write_index(out_dir, video.name, duration, entries)
-
-    manifest.mark_done(state, "frames", {"runs": [e["name"] for e in entries],
-                                         "index": str(index)})
+    manifest.invalidate_stage(state, "frames")
     manifest.save_state(out_dir, state)
-    return {"stage": "frames", "skipped": False, "index": str(index),
-            "runs": made}
-
-
-def _run_unit(video: Path, video_src: Path, out_dir: Path, rng, transcript: dict,
-              duration: float, thresholds: dict) -> dict:
-    unit = runs.reset_unit(runs.unit_dir(out_dir, rng))  # 确定性重算，保留按需提取记录。
-    win = runs.window(rng, duration)
-    log(f"[frames] 开始分析单元 '{runs.name(rng)}'（{runs.label(rng)}）")
-
-    frame_params = dict(thresholds)
+    for directory in (out_dir / "frames", out_dir / budget.READ_DIRNAME):
+        if directory.is_dir():
+            if directory.resolve() != out_dir.resolve() / directory.name or directory.is_symlink():
+                raise CliError(EXIT_INPUT, "unsafe-output-directory", f"不是分析目录内的普通目录：{directory}")
+            shutil.rmtree(directory)
+    frame_params = dict(thresholds or {})
     video_type = frame_params.pop("video_type", None)
-    build = frames_mod.build_frames(video_src, unit, cache_dir=out_dir, window=win,
-                                    **frame_params)
+    build = frames_mod.build_frames(video_src, out_dir, **frame_params)
     if video_type is not None:
         build["params"]["video_type"] = video_type
     screens = align.attach_dialogue(build["records"], transcript["segments"],
-                                    build["duration"], build["events"], win)
-    manifest.write_json_atomic(unit / "frames.json", {
-        "records": build["records"], "events": build["events"],
+                                    build["duration"], build["events"])
+    manifest.write_json_atomic(out_dir / "frames.json", {
+        "records": manifest.without_dialogue(build["records"]), "events": build["events"],
         "params": build["params"]})
     metadata = manifest.build_metadata(video, transcript, build, screens)
-    _merge_requested(unit, metadata)
-    manifest.save_metadata(unit, metadata)
-    context.write(unit, metadata, f"{video.name} — {runs.label(rng)}")
-    html = _refresh_report(unit)
-
-    n_acc = len(metadata["frames"])
-    return {"name": runs.name(rng), "range": list(rng) if rng else None,
-            "dir": str(unit), "n_screens": len(screens), "n_frames": n_acc,
-            "n_rejected": len(metadata["rejected"]), **html}
+    _merge_requested(out_dir, metadata)
+    manifest.save_metadata(out_dir, metadata)
+    ctx = context.write(out_dir, metadata, video.name)
+    result = {"context": str(ctx), "n_screens": len(screens), "n_frames": len(metadata["frames"]),
+              "n_rejected": sum(record["status"] == "rejected" for record in build["records"]), **_refresh_report(out_dir)}
+    manifest.mark_done(state, "frames", {})
+    manifest.save_state(out_dir, state)
+    return {"stage": "frames", "skipped": False, **result}
 
 
 def _refresh_report(unit: Path) -> dict:
     try:
         result = report.export_report(unit, unit / "report.html", force=True)
         return {"report": result["path"]}
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, CliError) as exc:
         log(f"[report] HTML 生成失败，解析材料已保留：{exc}")
         return {"report_error": str(exc)}
 
 
 def _requests_path(out_dir: Path) -> Path:
-    return out_dir / runs.REQUESTED / "requests.json"
+    return out_dir / "requested" / "requests.json"
 
 
 def _recompute_request(entry: dict, metadata: dict) -> None:
@@ -383,52 +324,23 @@ def _merge_requested(out_dir: Path, metadata: dict) -> None:
     requests = json.loads(p.read_text(encoding="utf-8"))
     for entry in requests:
         _recompute_request(entry, metadata)
-    manifest.write_json_atomic(p, requests)
+    manifest.write_json_atomic(p, manifest.without_dialogue(requests))
     metadata["requested"] = requests
 
 
-def resolve_run(out_dir: Path, name: str | None) -> Path:
-    """解析目标分析单元；只有一个时自动选择。"""
-    entries = runs.load_index(out_dir)
-    if not entries:
-        raise CliError(EXIT_INPUT, "no-runs",
-                       "没有分析单元 — 请先运行 frames",
-                       hint="analysis-video frames <video>")
-    names = [e["name"] for e in entries]
-    if name is None:
-        if len(names) > 1:
-            raise CliError(EXIT_INPUT, "run-ambiguous",
-                           f"存在多个分析单元 — 请通过 --run 选择：{names}")
-        name = names[0]
-    if name not in names:
-        raise CliError(EXIT_INPUT, "run-not-found",
-                       f"分析单元 '{name}' 不存在 — 可用单元：{names}")
-    return out_dir / "runs" / name
-
-
-def run_frame_at(video: Path, out_dir: Path, at: float, reason: str,
-                 run_name: str | None = None) -> dict:
+def run_frame_at(video: Path, out_dir: Path, at: float, reason: str) -> dict:
     from .detect import adaptive
 
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
     frames_hint = stage_hint("frames", video, out_dir)
     manifest.require_done(state, "frames", frames_hint)
-    unit = resolve_run(out_dir, run_name)
-    metadata = manifest.load_metadata(unit, frames_hint)
+    metadata = manifest.load_metadata(out_dir, frames_hint)
     duration = metadata["source"]["duration"]
     if not (0.0 <= at <= duration):
         raise CliError(EXIT_INPUT, "time-out-of-range",
                        f"--at {at}：超出视频范围（0~{duration} 秒）")
-    # build_metadata 始终写入 window，以区分空区间和未分析区间；格式检查后可直接读取。
-    lo, hi = metadata["window"]
-    if not (lo <= at <= hi):
-        raise CliError(EXIT_INPUT, "time-out-of-window",
-                       f"--at {at}：超出此分析单元的范围（{lo}~{hi} 秒）",
-                       hint="请通过 --run 选择其他单元，或先分析该时间段")
-
-    out_dir = unit          # 后续所有产物均写入当前分析单元。
-    req_dir = out_dir / runs.REQUESTED
+    req_dir = out_dir / "requested"
     req_dir.mkdir(parents=True, exist_ok=True)
     requests = json.loads(_requests_path(out_dir).read_text(encoding="utf-8")) \
         if _requests_path(out_dir).exists() else []
@@ -436,6 +348,7 @@ def run_frame_at(video: Path, out_dir: Path, at: float, reason: str,
     # 相同（at、reason）请求直接返回已有记录，不重复提取，保证超时重试幂等。
     existing = next((e for e in requests if e["at"] == at and e["reason"] == reason), None)
     if existing is not None and (out_dir / existing["image"]).exists():
+        _recompute_request(existing, metadata)
         return {**existing, "skipped": True, **_refresh_report(out_dir)}
 
     # 按需提取也应用稳定性和质量检查，但明确请求只警告、不拒绝。
@@ -460,7 +373,7 @@ def run_frame_at(video: Path, out_dir: Path, at: float, reason: str,
 
     requests = [e for e in requests if not (e["at"] == at and e["reason"] == reason)]
     requests.append(entry)
-    manifest.write_json_atomic(_requests_path(out_dir), requests)
+    manifest.write_json_atomic(_requests_path(out_dir), manifest.without_dialogue(requests))
 
     metadata["requested"] = requests
     manifest.save_metadata(out_dir, metadata)
@@ -479,6 +392,14 @@ def cmd_split(args) -> int:
 
 def cmd_subtitles(args) -> int:
     video, out_dir = resolve_target(args)
+    if args.segments:
+        if args.force or args.transcript or args.no_subtitles:
+            raise CliError(EXIT_INPUT, "conflicting-options", "--segments 仅查看已选字幕，不能与字幕选择选项同时使用")
+        state = manifest.load_state(out_dir)
+        outputs = manifest.require_done(state, "subtitles", stage_hint("subtitles", video, out_dir))["outputs"]
+        source = outputs["subtitle_source"]
+        emit({"ok": True, "subtitle_source": source, "segments": subtitles.read_selected(source)["segments"]})
+        return EXIT_OK
     run_split(video, out_dir)  # 幂等执行：阶段未完成时才运行。
     r = run_subtitles(video, out_dir,
                        force=args.force, transcript=args.transcript,
@@ -490,7 +411,7 @@ def cmd_subtitles(args) -> int:
 
 def cmd_frames(args) -> int:
     video, out_dir = resolve_target(args)
-    r = run_frames(video, out_dir, args.range, _thresholds(args))
+    r = run_frames(video, out_dir, _thresholds(args))
     emit({"ok": True, "out_dir": str(out_dir), **r,
           "next": next_step(video, out_dir)})
     return EXIT_OK
@@ -498,8 +419,7 @@ def cmd_frames(args) -> int:
 
 def cmd_frame(args) -> int:
     video, out_dir = resolve_target(args)
-    entry = run_frame_at(video, out_dir, args.at, args.reason, args.run)
-    # 结果 JSON 仅含摘要，完整对白位于 metadata.json 的 requested[]，避免 stdout 膨胀。
+    entry = run_frame_at(video, out_dir, args.at, args.reason)
     summary = {k: entry[k]
                for k in ("at", "time", "reason", "image", "yavg", "interval", "cost")}
     summary["n_dialogue"] = len(entry["dialogue"])
@@ -507,7 +427,7 @@ def cmd_frame(args) -> int:
         if entry.get(key):
             summary[key] = entry[key]
     emit({"ok": True, "out_dir": str(out_dir), "stage": "frame", **summary,
-          "detail": "完整对白请读取 metadata.json 中的 requested[]",
+          "detail": "完整对白可用 subtitles --segments 读取",
           "next": next_step(video, out_dir)})
     return EXIT_OK
 
@@ -527,19 +447,18 @@ def cmd_analyze(args) -> int:
               "next": next_step(video, out_dir)})
         return EXIT_OK
 
-    stages.append(run_frames(video, out_dir, args.range, _thresholds(args)))
+    stages.append(run_frames(video, out_dir, _thresholds(args)))
     emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
-          "index": str(out_dir / "context.md"), "next": next_step(video, out_dir)})
+          "context": str(out_dir / "context.md"), "next": next_step(video, out_dir)})
     return EXIT_OK
 
 
 def cmd_report(args) -> int:
     video, out_dir = resolve_target(args)
     manifest.check_source(manifest.load_state(out_dir), video)
-    unit = resolve_run(out_dir, args.run)
     try:
         result = report.export_report(
-            unit, args.output or unit / "report.html", video=video,
+            out_dir, args.output or out_dir / "report.html", video=video,
             embed_video=args.embed_video, title=args.title, full_signals=args.full_signals,
             force=args.force or args.output is None)
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -551,14 +470,9 @@ def cmd_report(args) -> int:
 def cmd_status(args) -> int:
     video, out_dir = resolve_target(args)
     state = manifest.load_state(out_dir)
-    units = []
-    for entry in runs.load_index(out_dir):
-        unit = out_dir / "runs" / entry["name"]
-        units.append({**entry, "context": str(unit / "context.md"),
-                      "report": str(unit / "report.html"),
-                      "review": review.status(out_dir, entry["name"], unit / "context.md")})
+    ctx = out_dir / "context.md"
     emit({"ok": True, "out_dir": str(out_dir), "source": state.get("source"),
-          "stages": state["stages"], "runs": units,
+          "stages": state["stages"], "review": review.status(out_dir, ctx),
           "next": next_step(video, out_dir)})
     return EXIT_OK
 
@@ -591,23 +505,21 @@ def _read_stdin_body() -> str:
 
 def cmd_review(args) -> int:
     video, out_dir = resolve_target(args)
-    unit = resolve_run(out_dir, args.run)
-    run_name = unit.name
-    ctx = unit / "context.md"
+    ctx = out_dir / "context.md"
     # 按文件是否存在判断，而非阶段完成标志。subtitles --force 会让 frames 失效但保留旧 context.md；此时仍应能查询并报告过期状态。
     if not ctx.exists():
         raise CliError(errors.EXIT_ORDER, "context-missing",
-                       f"分析单元 '{run_name}' 中没有 context.md",
+                       "分析目录中没有 context.md",
                        hint=stage_hint("frames", video, out_dir))
 
     if args.write is None:
-        st = review.status(out_dir, run_name, ctx)
+        st = review.status(out_dir, ctx)
         emit({"ok": True, "out_dir": str(out_dir), "stage": "review", **st,
               "next": next_step(video, out_dir)})
         return EXIT_OK
 
     body = _read_stdin_body()
-    path = review.review_path(out_dir, run_name)
+    path = review.review_path(out_dir)
     previous = path.read_text(encoding="utf-8") if path.exists() else None
     prev_meta = review.parse_header(previous) if previous else None
     now_sha = review.sha256_of(ctx)
@@ -616,14 +528,13 @@ def cmd_review(args) -> int:
                            now_sha, args.force)
     if action == "conflict":
         raise CliError(EXIT_INPUT, "review-exists",
-                       f"分析单元 '{run_name}' 已有有效报告",
+                       "已有有效报告",
                        hint="如需覆盖，请添加 --force",
                        details={"path": str(path), "at": prev_meta["at"]})
     if action == "unchanged":
         result = {"action": "unchanged", "path": str(path)}
     else:
         header = review.render_header(
-            run=run_name, unit_rel=unit.relative_to(out_dir).as_posix(),
             context_rel=ctx.relative_to(out_dir).as_posix(), context_sha=now_sha,
             video_name=video.name, version=__version__, at=review.now_iso())
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -632,19 +543,19 @@ def cmd_review(args) -> int:
                              "update": "updated"}[action], "path": str(path)}
     if args.export_dir is not None:
         result["export"] = _export_review(path, manifest.absolute(args.export_dir),
-                                          video, run_name)
-    emit({"ok": True, "out_dir": str(out_dir), "stage": "review", "run": run_name,
+                                          video)
+    emit({"ok": True, "out_dir": str(out_dir), "stage": "review",
           **result, "next": next_step(video, out_dir)})
     return EXIT_OK
 
 
-def _export_review(src: Path, dest_dir: Path, video: Path, run: str) -> dict:
-    """先保存正式报告，再向指定目录导出副本。正式位置保持稳定，避免续接时找不到已完成工作。副本文件名包含视频名和分析单元名，防止冲突。副本不登记进状态，以免用户移动或删除后留下失效引用。"""
+def _export_review(src: Path, dest_dir: Path, video: Path) -> dict:
+    """先保存正式报告，再向指定目录导出副本。正式位置保持稳定，避免续接时找不到已完成工作。副本文件名包含视频名，防止冲突。副本不登记进状态，以免用户移动或删除后留下失效引用。"""
     if dest_dir.exists() and not dest_dir.is_dir():
         raise CliError(EXIT_INPUT, "export-not-a-directory",
                        f"{dest_dir} 不是目录")
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dst = dest_dir / f"{video.name}.{run}.review.md"
+    dst = dest_dir / f"{video.name}.review.md"
     manifest.write_text_atomic(dst, src.read_text(encoding="utf-8"))
     return {"path": str(dst)}
 
@@ -657,7 +568,7 @@ def cmd_clean(args) -> int:
         emit({"ok": True, "out_dir": str(out_dir), "stage": "clean",
               **clean_mod.survey(out_dir),
               "hint": "如需删除，请通过 --level 选择范围（各级累加）。"
-                      "任何级别都不会删除已有用户文档、report.html、transcript.json 或 read/",
+                      "任何级别都不会删除已有用户文档、report.html、字幕或 read/",
               "next": next_step(video, out_dir)})
         return EXIT_OK
     r = clean_mod.clean(out_dir, args.level)
@@ -801,12 +712,6 @@ def _thresholds(args) -> dict:
     return presets.resolve(args.video_type, out)
 
 
-def _add_range(sp: argparse.ArgumentParser) -> None:
-    sp.add_argument("--range", action="append", metavar="开始-结束", default=None,
-                    help="要分析的时间段（秒）。多次指定会生成多个独立分析单元。"
-                         "允许重叠。例如：--range 120-300 --range 900-1200")
-
-
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="analysis-video",
@@ -817,7 +722,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("analyze", help="完整流程：split→subtitles→frames")
     _add_video(sp)
     _add_subtitle_options(sp)
-    _add_range(sp)
     _add_thresholds(sp)
     sp.add_argument("--until", choices=["split", "subtitles", "frames"], default="frames",
                     help="执行到此阶段为止（默认：frames，生成 context.md 和 report.html）")
@@ -830,13 +734,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("subtitles", help="读取已有字幕；没有可用字幕时生成空对白")
     _add_video(sp)
     _add_subtitle_options(sp)
+    sp.add_argument("--segments", action="store_true", help="只读：将已选字幕的完整段落输出到 stdout")
     sp.add_argument("--force", action="store_true",
                     help="重新读取字幕并更新对白")
     sp.set_defaults(func=cmd_subtitles)
 
     sp = sub.add_parser("frames", help="检测并提取帧（需先完成 split，字幕可缺省）")
     _add_video(sp)
-    _add_range(sp)
     _add_thresholds(sp)
     sp.set_defaults(func=cmd_frames)
 
@@ -844,13 +748,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_video(sp)
     sp.add_argument("--at", type=float, required=True, help="提取时间（秒）")
     sp.add_argument("--reason", required=True, help="提取原因（必须记录来源依据）")
-    sp.add_argument("--run", default=None,
-                    help="分析单元名称（存在多个单元时必填）")
     sp.set_defaults(func=cmd_frame)
 
     sp = sub.add_parser("report", help="从已有解析材料生成 HTML，无需重新解析")
     _add_video(sp)
-    sp.add_argument("--run", default=None, help="分析单元名称（多个单元时必填）")
     sp.add_argument("-o", "--output", type=Path, help="另存为 HTML，默认刷新 run 内的 report.html")
     sp.add_argument("--full-signals", action="store_true", help="保留当前分析区间全部检测信号点，便于放大诊断；HTML 会增大")
     sp.add_argument("--embed-video", action="store_true", help="将原视频一并内嵌")
@@ -860,8 +761,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("review", help="保存或查询分析报告（在 frames 之后）")
     _add_video(sp)
-    sp.add_argument("--run", default=None,
-                    help="分析单元名称（存在多个单元时必填）")
     # --write 仅接受 '-'，防止错误参数被悄悄解释为文件名或读取任意路径。
     sp.add_argument("--write", choices=["-"], default=None,
                     help="从标准输入读取并保存分析正文"

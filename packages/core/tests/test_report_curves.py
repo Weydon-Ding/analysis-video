@@ -18,8 +18,8 @@ def write_signals(root, *, count=101):
 
 
 def test_loads_window_thresholds_events_and_resets(tmp_path):
-    unit = tmp_path / "runs/full"
-    unit.mkdir(parents=True)
+    unit = tmp_path
+    unit.mkdir(parents=True, exist_ok=True)
     write_signals(tmp_path)
     (unit / "frames.json").write_text(json.dumps({"params": {
         "anchor_threshold": .02, "rate_threshold": .0015, "cut_area_threshold": .002},
@@ -35,8 +35,8 @@ def test_loads_window_thresholds_events_and_resets(tmp_path):
 
 
 def test_downsampling_preserves_signal_peaks(tmp_path):
-    unit = tmp_path / "runs/full"
-    unit.mkdir(parents=True)
+    unit = tmp_path
+    unit.mkdir(parents=True, exist_ok=True)
     write_signals(tmp_path, count=10001)
     data, warnings = curves.load(unit, [0, 10])
     assert warnings == [] and len(data["times"]) <= curves.MAX_POINTS

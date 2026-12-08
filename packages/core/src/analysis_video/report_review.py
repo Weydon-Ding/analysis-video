@@ -8,7 +8,7 @@ from pathlib import Path
 def load(unit: Path, source: dict) -> tuple[str, list[dict], list[str]]:
     identity = json.dumps([str(Path(source["file"]).resolve()), float(source["duration"])], ensure_ascii=False)
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-    root = unit.parent.parent if unit.parent.name == "runs" else unit
+    root = unit
     path = root / "user_flags.json"
     if not path.is_file():
         return key, [], []

@@ -104,10 +104,8 @@ def test_an_old_metadata_is_refused_before_it_is_read(tmp_path, capsys):
                                              "index": str(out_dir / "context.md")}}
     _write_state(out_dir, state)
 
-    unit = out_dir / "runs" / "full"
-    unit.mkdir(parents=True)
-    (out_dir / "runs" / "index.json").write_text(
-        json.dumps([{"name": "full", "range": None}]), encoding="utf-8")
+    unit = out_dir
+    unit.mkdir(parents=True, exist_ok=True)
     (unit / "metadata.json").write_text(
         json.dumps({"schema": OLD_METADATA_SCHEMA,
                     "source": {"duration": 60.0}, "frames": []}), encoding="utf-8")

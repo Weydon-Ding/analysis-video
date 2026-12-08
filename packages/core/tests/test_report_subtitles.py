@@ -28,7 +28,7 @@ def test_real_embedded_text_tracks_use_cache_and_preserve_source(tmp_path, monke
         pytest.fail("已有字幕副本，不应再次解码")
 
     monkeypatch.setattr(split, "_decode_cues", no_decode)
-    tracks, warnings = report.load(root / "runs/full", video)
+    tracks, warnings = report.load(root, video)
     assert warnings == [] and len(tracks) == 1
     assert tracks[0]["language"] == "kor"
     assert tracks[0]["vtt"].startswith("WEBVTT\n")

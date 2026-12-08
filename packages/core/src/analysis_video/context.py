@@ -17,9 +17,9 @@ def render(metadata: dict, video_name: str) -> str:
     # screens[] 和 frames[].screen 必须存在，缺失即报错。不得用时间区间等替代键推断，否则会悄悄破坏画面分组。attach_dialogue 会为所有记录（包括淘汰项）编号，build_metadata 始终填充这些字段；旧格式由 load_metadata 拒绝。
     periods = [tuple(p) for p in metadata["screens"]]
 
-    images: dict[int, list[str]] = {}
+    images: dict[int, list[tuple[float, str]]] = {}
     for f in frames:
-        images.setdefault(f["screen"], []).append(f["image"])
+        images.setdefault(f["screen"], []).append((f["time"], f["image"]))
     # 与 align 共用对白分配函数，确保没有图片的画面也保留对白。空 screens[] 同样应失败，不能静默吞掉画面。
     scoped = align.segments_in(segments, periods[0][0], periods[-1][1])
     said = align.assign_segments(scoped, periods)
@@ -63,7 +63,8 @@ def render(metadata: dict, video_name: str) -> str:
             continue  # 既无图片也无对白的画面没有可输出内容。
         lines.append(f"## {round(start, 2)}-{round(end, 2)}s")
         # 引用读取用副本；路径按同名文件、不同目录的规则生成，见 budget.read_path。
-        lines += [f"![]({budget.read_path(p, budget_info['read_dir'])})" for p in pics]
+        lines += [f"![视频截图 {time:.2f} 秒]({budget.read_path(path, budget_info['read_dir'])})"
+                  for time, path in pics]
         if not pics:
             lines.append("（无图片 — 画面为空，未能提取）")
         lines.append(text or "（静音）")
@@ -74,32 +75,4 @@ def render(metadata: dict, video_name: str) -> str:
 def write(out_dir: Path, metadata: dict, video_name: str) -> Path:
     path = out_dir / "context.md"
     path.write_text(render(metadata, video_name), encoding="utf-8")
-    return path
-
-
-def render_index(video_name: str, duration: float, entries: list[dict]) -> str:
-    """顶层索引：列出此视频的所有分析。
-
-不同分析单位可覆盖重叠区间，需明确说明，避免 AI 将各自的结果误判为矛盾。"""
-    lines = [f"# {video_name}", "",
-             f"时长 {duration:.0f} 秒。此视频共有 {len(entries)} 个分析结果。", ""]
-    if len(entries) > 1:
-        lines += ["分析单元相互**独立**。时间段重叠时，同一时刻在不同单元中可能"
-                  "对应不同的画面划分或图片 — 这不表示矛盾，而是不同的"
-                  "分析。请选择一个单元并在其内部一致地阅读。", ""]
-    lines += ["| 分析 | 时间段 | 画面 | 图片 | 阅读文件 |", "|---|---|---|---|---|"]
-    for e in entries:
-        rng = e["range"]
-        span = "完整视频" if rng is None else f"{rng[0]:.1f}-{rng[1]:.1f} 秒"
-        # 不要用问号掩盖缺失计数：这些值由 runs.merge_index 写入，缺失表示分析记录损坏。
-        lines.append(f"| {e['name']} | {span} | {e['n_screens']} | "
-                     f"{e['n_frames']} | `runs/{e['name']}/context.md` |")
-    lines.append("")
-    return "\n".join(lines)
-
-
-def write_index(out_dir: Path, video_name: str, duration: float,
-                entries: list[dict]) -> Path:
-    path = out_dir / "context.md"
-    path.write_text(render_index(video_name, duration, entries), encoding="utf-8")
     return path

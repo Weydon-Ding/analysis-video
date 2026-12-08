@@ -81,7 +81,7 @@ Git 安装不会包含尚未推送的本地修改。
 
 ## Web 查看与评估
 
-解析后直接用浏览器打开 `runs/<run>/report.html`，无需额外安装或启动服务。标记、评估与曲线交互见[输出参考](../packages/core/src/analysis_video/guides/outputs.md#人工评估)。
+解析后直接用浏览器打开 `report.html`，无需额外安装或启动服务。标记、评估与曲线交互见[输出参考](../packages/core/src/analysis_video/guides/outputs.md#人工评估)。
 
 ## 平台限制
 

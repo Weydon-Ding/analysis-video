@@ -33,8 +33,8 @@ def test_embedded_chapters_take_priority_and_keep_source_time(tmp_path, extensio
     video = tmp_path / f"test.{extension}"
     chaptered_video(video)
     before = video.read_bytes()
-    unit = tmp_path / "runs/full"
-    unit.mkdir(parents=True)
+    unit = tmp_path
+    unit.mkdir(parents=True, exist_ok=True)
     (tmp_path / "chapters.json").write_text(json.dumps({"version": 1, "duration": 4,
         "chapters": [{"start": 0, "end": 4, "title": "不能覆盖内嵌标题"}]}), encoding="utf-8")
     rows, source, warnings = chapters.load(unit, video, 4, [0.5, 3])
@@ -45,8 +45,8 @@ def test_embedded_chapters_take_priority_and_keep_source_time(tmp_path, extensio
 
 
 def test_sidecar_can_work_without_original_video(tmp_path):
-    unit = tmp_path / "runs/full"
-    unit.mkdir(parents=True)
+    unit = tmp_path
+    unit.mkdir(parents=True, exist_ok=True)
     (tmp_path / "chapters.json").write_text(json.dumps({"version": 1, "duration": 4,
         "chapters": [{"start": 0, "end": 2, "title": "开始"},
                      {"start": 2, "end": 4, "title": "结束"}]}), encoding="utf-8")

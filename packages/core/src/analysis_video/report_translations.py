@@ -48,7 +48,7 @@ def validate(document: dict, segments: list[dict]) -> tuple[str, dict[str, str]]
 
 
 def load(unit: Path, segments: list[dict]) -> tuple[dict, list[str]]:
-    root = unit.parent.parent if unit.parent.name == "runs" else unit
+    root = unit
     directory = root / "translations"
     languages, warnings = {}, []
     for path in sorted(directory.glob("*.json")):

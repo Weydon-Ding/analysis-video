@@ -29,13 +29,13 @@
 
 ### 缓存与重新读取
 
-已有对白会复用；字幕输入变化或切换 `--no-subtitles` 会重新读取。修改字幕内容但文件大小不变时，执行：
+字幕文件是对白的唯一输入。新分析不生成 `transcript.json`，只在状态和分析元数据中记录选中的字幕及其 SHA-256。内嵌字幕使用 split 提取的字幕文件。`report`、`frame` 和 `subtitles --segments` 会验证各自使用的来源；文件缺失或变化时拒绝静默切换。已有 Markdown 和 HTML 不会因字幕改动而被删除。
 
 ~~~sh
 analysis-video subtitles <video> --force
-analysis-video analyze <video>
+analysis-video frames <video>
 ~~~
 
-两条命令使用同一输出目录，第一条附带所需的字幕参数。更新对白后 frames 标记失效，旧文件保留；再次运行 frames / analyze 更新画面与对白的对应关系。
+主动更换字幕时，两条命令使用同一输出目录，第一条附带所需字幕参数。更新后 frames 标记失效，第二条重新对齐全片。
 
-旧分析目录的 transcript.json 仍可读取。AV 不生成语音转录，需要识别语音时请在外部工具中生成字幕，再交给 AV。
+旧分析目录的既有文件不会被自动迁移；如需使用新格式重新分析，指定新的 `--out`。AV 不生成语音转录，需要识别语音时请在外部工具中生成字幕，再交给 AV。

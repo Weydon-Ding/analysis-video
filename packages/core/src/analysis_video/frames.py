@@ -148,8 +148,6 @@ def _cached_adaptive(video_path: Path, out_dir: Path, duration: float,
 
 
 def build_frames(video_path: Path, out_dir: Path, *,
-                 cache_dir: Path | None = None,
-                 window: tuple[float, float] | None = None,
                  anchor_threshold: float = DEFAULT_ANCHOR_THRESHOLD,
                  rate_threshold: float = DEFAULT_RATE_THRESHOLD,
                  cut_area_threshold: float = DEFAULT_CUT_AREA_THRESHOLD,
@@ -160,9 +158,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
                  sharpness_threshold: float | None = None,
                  dedup_threshold: float | None = None,
                  dedup_window: int = DEFAULT_DEDUP_WINDOW) -> dict:
-    """out_dir 是分析单位目录，cache_dir 存放检测缓存。
-
-全视频仅检测一次，各分析单位按自己的 window 过滤。分段重复检测会浪费解码；单独裁剪解码还会打乱信号测量与 AdaptiveDetector 共用的帧编号空间，曾造成 397 秒偏差。"""
+    """在分析目录中测量全片信号并生成关键帧。"""
     if sharpness_threshold is not None and (
             not math.isfinite(sharpness_threshold) or sharpness_threshold < 0):
         raise ValueError("sharpness_threshold 必须是非负有限数值")
@@ -171,7 +167,6 @@ def build_frames(video_path: Path, out_dir: Path, *,
         raise ValueError("dedup_threshold 必须是非负有限数值")
     if type(dedup_window) is not int or dedup_window <= 0:
         raise ValueError("dedup_window 必须是正整数")
-    cache_dir = cache_dir if cache_dir is not None else out_dir
     frames_dir = out_dir / "frames"
     rejected_dir = frames_dir / "rejected"
     read_dir = out_dir / budget.READ_DIRNAME
@@ -180,9 +175,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
     # 仅在确实淘汰图片时创建 rejected/，避免空目录使目录项数量与图片数不符。
 
     duration = media.get_duration(video_path)
-    w_start, w_end = window if window is not None else (0.0, duration)
 
-    measured = _cached_signals(video_path, cache_dir)
+    measured = _cached_signals(video_path, out_dir)
     fps = measured["fps"]
     time_series = measured["time_series"]
     band = measured["band"]
@@ -190,7 +184,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
     # 第一阶段确定事件时间：默认合并三种信号峰值与 AdaptiveDetector 候选；
     # 视频类型预设可以只启用适合该类画面的事件源。
     adaptive_times = [e["detected_at"] for e in
-                      _cached_adaptive(video_path, cache_dir, duration, time_series)]
+                      _cached_adaptive(video_path, out_dir, duration, time_series)]
     found = events_mod.find(
         measured, anchor_threshold=anchor_threshold, rate_threshold=rate_threshold,
         cut_area_threshold=cut_area_threshold, extra_times=adaptive_times,
@@ -207,8 +201,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
         return {"time": time, "detected_at": detected_at, "sources": [source]}
 
     # 第二阶段在事件附近选择新画面开始和旧画面消失前的完整状态。区间首屏没有区间内转场信号，必须显式加入初始种子。
-    initial_t = adaptive.pick_stable_time(video_path, w_start, duration, offset=0.5)
-    candidates = [new_candidate(initial_t, w_start, "initial")]
+    initial_t = adaptive.pick_stable_time(video_path, 0.0, duration, offset=0.5)
+    candidates = [new_candidate(initial_t, 0.0, "initial")]
 
     n_same = 0
     screen_start = initial_t  # 当前画面的开始时间。
@@ -226,12 +220,12 @@ def build_frames(video_path: Path, out_dir: Path, *,
         log(f"[frames] {len(found)} 个画面中有 {n_same} 个"
             f"从开始到结束均未改变 — 省略结束状态候选帧")
 
-    # 丢弃区间外候选；initial 种子来自区间起点，予以保留。
+    # 丢弃超出视频时长的候选；保留首屏种子。
     n_all = len(candidates)
     candidates = [c for c in candidates
-                  if c["sources"] == ["initial"] or w_start <= c["time"] <= w_end]
+                  if c["sources"] == ["initial"] or 0.0 <= c["time"] <= duration]
     if len(candidates) != n_all:
-        log(f"[frames] 已排除 {w_start:.1f}~{w_end:.1f} 秒区间外的候选"
+        log(f"[frames] 已排除 {0.0:.1f}~{duration:.1f} 秒区间外的候选"
             f" {n_all - len(candidates)} 帧")
 
     log(f"[frames] 正在提取并筛选 {len(candidates)} 个候选帧...")
@@ -301,11 +295,9 @@ def build_frames(video_path: Path, out_dir: Path, *,
     images = budget.summary(read_sizes, read_long_edge)
     log(f"[frames] 完成：保留 {len(accepted)} 帧 / 淘汰 {len(records) - len(accepted)} 帧 "
         f"— 阅读副本 {images['count']} 张 ≈ {images['tokens']:,} token")
-    in_window = [e for e in found if w_start <= e["time"] <= w_end]
     return {
         "records": records, "duration": duration, "fps": fps,
-        "window": [round(w_start, 2), round(w_end, 2)],
-        "events": in_window, "images": images,
+        "events": found, "images": images,
         "params": {
             "anchor_threshold": anchor_threshold, "rate_threshold": rate_threshold,
             "cut_area_threshold": cut_area_threshold,

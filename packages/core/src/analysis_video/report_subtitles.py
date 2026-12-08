@@ -38,7 +38,7 @@ def timestamp(ms: int) -> str:
 
 
 def load(unit: Path, video: Path) -> tuple[list[dict], list[str]]:
-    root = unit.parent.parent if unit.parent.name == "runs" else unit
+    root = unit
     entries, warnings = [], []
     state = root / "state.json"
     if state.is_file():

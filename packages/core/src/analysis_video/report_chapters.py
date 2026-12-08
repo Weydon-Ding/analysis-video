@@ -61,7 +61,7 @@ def load(unit: Path, video: Path, duration: float, window: list[float]) -> tuple
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             warnings.append(f"无法读取视频内嵌章节：{exc}")
     if not chapters:
-        root = unit.parent.parent if unit.parent.name == "runs" else unit
+        root = unit
         path = root / "chapters.json"
         if path.is_file():
             try:

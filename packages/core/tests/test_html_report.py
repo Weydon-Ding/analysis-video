@@ -8,14 +8,14 @@ import pytest
 
 
 from analysis_video import report as module
-from analysis_video import cli, manifest, runs, clean, review
+from analysis_video import cli, manifest, clean, review
 from analysis_video import report_translations
 
 
 @pytest.fixture
 def analysis(tmp_path):
     root = tmp_path / "分析"
-    unit = root / "runs/full"
+    unit = root
     (unit / "frames/rejected").mkdir(parents=True)
     records = [
         {"time": 0.5, "image": "frames/a.jpg", "screen": 0, "status": "accepted", "sources": ["initial"]},
@@ -66,18 +66,6 @@ def test_translations_are_loaded_without_changing_source_or_review(analysis):
     assert not (root / "reviews").exists()
     clean.clean(root, "images")
     assert path.exists()
-
-
-def test_translation_indices_survive_range_filtering_and_partial_translation(analysis):
-    root, unit = analysis
-    write_translation(root, unit, ["", "Keep the speech."])
-    meta = module.read_json(unit / "metadata.json")
-    meta["window"] = [2, 4]
-    manifest.save_metadata(unit, meta)
-    data = module.build_data(unit)
-    assert len(data["segments"]) == 1
-    assert data["segments"][0]["sourceIndex"] == 1
-    assert data["translations"]["en"]["texts"] == {"1": "Keep the speech."}
 
 
 @pytest.mark.parametrize("bad", ["stale", "id", "duplicate", "source", "time", "text", "schema", "json"])
@@ -215,8 +203,8 @@ def test_report_chapters_choose_only_images_inside_chapter(analysis, tmp_path):
 def test_html_export_never_reads_review(analysis, monkeypatch, body):
     root, unit = analysis
     if body is not None:
-        path = root / "reviews/full.md"
-        path.parent.mkdir()
+        path = root / "review.md"
+        path.parent.mkdir(exist_ok=True)
         path.write_text(body, encoding="utf-8")
 
     def unexpected_read(*args):
@@ -330,7 +318,6 @@ def test_report_failure_keeps_materials_and_requests_only_export(analysis, monke
     for stage in ("split", "subtitles", "frames"):
         manifest.mark_done(state, stage, {})
     manifest.save_state(root, state)
-    runs.write_index(root, [{"name": "full", "range": None}])
     (unit / "context.md").write_text("材料", encoding="utf-8")
     before = (unit / "metadata.json").read_bytes()
     monkeypatch.setattr(module, "TEMPLATE", root / "missing.html")
@@ -339,7 +326,7 @@ def test_report_failure_keeps_materials_and_requests_only_export(analysis, monke
     assert (unit / "metadata.json").read_bytes() == before
     next_step = cli.next_step(root / "v.mp4", root)
     assert "analysis-video report " in next_step["command"]
-    assert "--run full" in next_step["command"]
+    assert "--run" not in next_step["command"]
 
 
 @pytest.mark.parametrize("full_signals", [False, True])
@@ -347,7 +334,6 @@ def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, cap
     root, unit = analysis
     video = tmp_path / "missing.mp4"
     video.write_bytes(b"video")
-    runs.write_index(root, [{"name": "full", "range": None}])
     def forbidden(*args, **kwargs):
         raise AssertionError("报告重建不应重新解析")
     monkeypatch.setattr(cli, "run_frames", forbidden)
@@ -356,7 +342,7 @@ def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, cap
     np.savez_compressed(root / "detect_signals.npz", schema="signals/2",
         time_series=times, anchor_series=times, rate_series=times, area_series=times)
     before = (root / "detect_signals.npz").read_bytes()
-    args = ["report", str(video), "--out", str(root), "--run", "full"]
+    args = ["report", str(video), "--out", str(root)]
     assert cli.main(args + (["--full-signals"] if full_signals else [])) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["path"] == str(unit / "report.html")
@@ -398,7 +384,6 @@ def test_report_rejects_other_video_before_replacing_output(analysis, tmp_path, 
     state = manifest.load_state(root)
     manifest.check_source(state, original)
     manifest.save_state(root, state)
-    runs.write_index(root, [{"name": "full", "range": None}])
     target = unit / "report.html"
     target.write_bytes(b"previous report")
     other = tmp_path / "other.mp4"

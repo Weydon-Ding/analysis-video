@@ -16,7 +16,7 @@ def test_generated_command_roundtrips_paths_through_host_shell(tmp_path):
     out = tmp_path / "output's $x & [2] `x"
     capture = tmp_path / "capture.py"
     capture.write_text("import json,sys; print(json.dumps(sys.argv[1:]))", encoding="utf-8")
-    command = cli.stage_command("report", video, out) + " --run full"
+    command = cli.stage_command("report", video, out)
     executable = cli.shell_arg(sys.executable) + " " + cli.shell_arg(capture)
     command = command.replace("analysis-video", executable, 1)
     if os.name == "nt":
@@ -28,4 +28,4 @@ def test_generated_command_roundtrips_paths_through_host_shell(tmp_path):
     else:
         args = ["/bin/sh", "-c", command]
     result = subprocess.run(args, capture_output=True, check=True, timeout=30)
-    assert json.loads(result.stdout) == ["report", str(video), "--out", str(out), "--run", "full"]
+    assert json.loads(result.stdout) == ["report", str(video), "--out", str(out)]

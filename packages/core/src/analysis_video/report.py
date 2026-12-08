@@ -12,7 +12,7 @@ import tempfile
 
 from PIL import Image
 
-from . import budget, report_chapters, report_curves, report_media, report_review, report_subtitles, report_translations
+from . import budget, manifest, report_chapters, report_curves, report_media, report_review, report_subtitles, report_translations
 
 
 TEMPLATE = Path(__file__).resolve().parent / "templates/analysis-report.html"
@@ -22,23 +22,12 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def resolve_run(directory: Path, run: str) -> Path:
-    directory = directory.resolve(strict=True)
-    if (directory / "metadata.json").is_file():
-        return directory
-    unit = (directory / "runs" / run).resolve()
-    if not unit.is_relative_to(directory / "runs") or not (unit / "metadata.json").is_file():
-        raise ValueError("找不到指定分析单元的 metadata.json")
-    return unit
-
-
 def build_data(unit: Path, *, full_signals: bool = False) -> dict:
-    metadata = read_json(unit / "metadata.json")
-    if metadata.get("schema") != "analysis-video/metadata@3":
-        raise ValueError("暂只支持 analysis-video/metadata@3")
+    metadata = manifest.load_metadata(unit)
     detailed = unit / "frames.json"
-    if detailed.exists():
-        records = read_json(detailed)["records"]
+    diagnostics = read_json(detailed) if detailed.exists() else None
+    if diagnostics is not None:
+        records = diagnostics["records"]
     else:
         records = [{**r, "status": "accepted"} for r in metadata["frames"]]
         records += [{**r, "status": "rejected"} for r in metadata.get("rejected", [])]
@@ -80,7 +69,7 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
         screen = record.get("screen")
         if record.get("status") == "accepted" and isinstance(screen, int) and 0 <= screen < len(sections):
             sections[screen]["frames"].append(i)
-    start, end = metadata["window"]
+    start, end = 0.0, metadata["source"]["duration"]
     segments = []
     for index, segment in enumerate(metadata["transcript"]["segments"]):
         if segment["end"] <= start or segment["start"] >= end:
@@ -116,19 +105,19 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
             "signalCurves": signal_curves, "signalWarnings": signal_warnings,
             "reviewKey": review_key, "reviewFlags": review_flags, "reviewWarnings": review_warnings,
             "duration": metadata["source"]["duration"], "window": [start, end],
-            "run": unit.name, "sections": sections, "records": records, "images": images,
-            "segments": segments, "params": metadata.get("params", {}),
+            "sections": sections, "records": records, "images": images,
+            "segments": segments, "params": (diagnostics or {}).get("params", metadata.get("params", {})),
             "translations": translations, "translationWarnings": warnings,
             "chapters": chapters, "chapterSource": chapter_source, "chapterWarnings": chapter_warnings,
             "transcriptSource": metadata["transcript"].get("backend", "未知"),
             "hasDecisions": detailed.exists(), "video": "", "videoEmbedded": False}
 
 
-def export_report(directory: Path, output: Path, *, run: str = "full",
+def export_report(directory: Path, output: Path, *,
                   video: Path | None = None, embed_video: bool = False,
                   title: str | None = None, force: bool = False,
                   full_signals: bool = False) -> dict:
-    unit = resolve_run(directory, run)
+    unit = directory.resolve()
     output = output.resolve()
     if output.suffix.lower() != ".html":
         raise ValueError("输出文件须为 .html")
@@ -168,7 +157,7 @@ def export_report(directory: Path, output: Path, *, run: str = "full",
             os.replace(temporary, output)
         else:
             os.link(temporary, output)
-    return {"ok": True, "path": str(output), "run": str(unit),
+    return {"ok": True, "path": str(output),
             "media": data["media"],
             "subtitle_tracks": [{k: v for k, v in track.items() if k != "vtt"}
                                 for track in data["subtitleTracks"]],

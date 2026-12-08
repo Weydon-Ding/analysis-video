@@ -37,7 +37,7 @@ def test_bad_flags_do_not_block_report(analysis, data):
 
 def test_storage_key_is_shared_between_runs_but_not_videos(tmp_path):
     source = {"file": str(tmp_path / "a.mp4"), "duration": 10}
-    key, flags, warnings = report_review.load(tmp_path / "runs/full", source)
+    key, flags, warnings = report_review.load(tmp_path, source)
     assert not flags and not warnings
-    assert report_review.load(tmp_path / "runs/range", source)[0] == key
-    assert report_review.load(tmp_path / "runs/full", {**source, "file": str(tmp_path / "b.mp4")})[0] != key
+    assert report_review.load(tmp_path / "another-analysis", source)[0] == key
+    assert report_review.load(tmp_path, {**source, "file": str(tmp_path / "b.mp4")})[0] != key

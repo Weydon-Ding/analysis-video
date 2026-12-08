@@ -72,7 +72,7 @@ def test_skill_points_at_agent_guide_instead_of_copying_it(tmp_path):
     # Skill 不应包含指南的完整正文片段。
     assert "## 通用参数" not in text
     # 选项目录由指南管理，Skill 不重复维护。
-    for flag in ("--out", "--range", "--run", "--model", "--force"):
+    for flag in ("--out", "--model", "--force"):
         assert flag not in text, f"{flag} 只应在 agent-guide 中维护"
     assert len(text) < len(GUIDE) / 2, "Skill 应为简短引导"
 

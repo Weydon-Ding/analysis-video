@@ -12,7 +12,7 @@ def _analysis(tmp_path):
     (tmp_path / "transcript.json").write_text('{"segments": []}', encoding="utf-8")
     (tmp_path / "detect_signals.npz").write_bytes(b"n" * 100)
     (tmp_path / "detect_adaptive.json").write_text("{}", encoding="utf-8")
-    unit = tmp_path / "runs" / "full"
+    unit = tmp_path
     for sub, name, blob in (("frames", "scene_000.jpg", b"f" * 2000),
                             ("read", "scene_000.jpg", b"r" * 500),
                             ("requested", "req_0042.10.jpg", b"q" * 300)):
@@ -21,20 +21,20 @@ def _analysis(tmp_path):
     (unit / "metadata.json").write_text("{}", encoding="utf-8")
     (unit / "report.html").write_text("<html></html>", encoding="utf-8")
     (unit / "context.md").write_text("# c\n", encoding="utf-8")
-    rev = tmp_path / "reviews/full.md"
+    rev = tmp_path / "review.md"
     rev.parent.mkdir(parents=True, exist_ok=True)
     rev.write_text("\ubd84\uc11d\ubb38\n", encoding="utf-8")
     return tmp_path
 
 
 PROTECTED = [
-    "reviews/full.md",                  # 不可重建的报告，是清理必须保护的对象。
+    "review.md",                  # 不可重建的报告，是清理必须保护的对象。
     "transcript.json",                  # Whisper 转录重建需要再次推理。
-    "runs/full/read/scene_000.jpg",     # context.md 引用此产物。
-    "runs/full/requested/req_0042.10.jpg",  # 附带理由的用户截图请求。
-    "runs/full/metadata.json",
-    "runs/full/context.md",
-    "runs/full/report.html",
+    "read/scene_000.jpg",     # context.md 引用此产物。
+    "requested/req_0042.10.jpg",  # 附带理由的用户截图请求。
+    "metadata.json",
+    "context.md",
+    "report.html",
     "detect_signals.npz",               # 重建需要全视频解码。
     "detect_adaptive.json",
 ]
@@ -68,14 +68,14 @@ def test_cache_removes_only_the_split_video(tmp_path):
     _analysis(tmp_path)
     clean.clean(tmp_path, "cache")
     assert not (tmp_path / "video.mkv").exists()
-    assert (tmp_path / "runs/full/frames/scene_000.jpg").exists()
+    assert (tmp_path / "frames/scene_000.jpg").exists()
 
 
 def test_images_removes_the_full_resolution_frames(tmp_path):
     _analysis(tmp_path)
     clean.clean(tmp_path, "images")
-    assert not (tmp_path / "runs/full/frames").exists()
-    assert (tmp_path / "runs/full/read/scene_000.jpg").exists(), \
+    assert not (tmp_path / "frames").exists()
+    assert (tmp_path / "read/scene_000.jpg").exists(), \
         "删除读取副本会破坏 context.md"
 
 
@@ -90,7 +90,7 @@ def test_cleaning_twice_is_idempotent(tmp_path):
 def test_context_md_still_resolves_after_the_deepest_clean(tmp_path):
     """清理必须保留可读取结果，而不仅仅减少体积。"""
     _analysis(tmp_path)
-    unit = tmp_path / "runs" / "full"
+    unit = tmp_path
     unit.joinpath("context.md").write_text("![](read/scene_000.jpg)\n", encoding="utf-8")
     clean.clean(tmp_path, clean.LEVELS[-1])
     for ref in ["read/scene_000.jpg"]:

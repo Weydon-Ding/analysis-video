@@ -1,5 +1,4 @@
 """转录重写后须使 frames 失效，强制重建 metadata/context 中复制的对白；仅复用转录不能使 frames 失效，否则无法幂等续跑。"""
-import json
 from pathlib import Path
 
 import pytest
@@ -20,12 +19,8 @@ def _analysis_with_frames(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
                                         "video": str(out_dir / "video.mkv"),
                                         "subtitles": []})
     manifest.mark_done(state, "subtitles", {
-        "transcript": str(out_dir / "transcript.json"),
-        "backend": "none", "device": "none", "model": "none", "model_size": None,
-        "n_segments": 0, "n_words": 0, "source_kind": "none", "source_path": None,
-        "language": None, "target_language": None, "language_mismatch": False})
-    manifest.mark_done(state, "frames", {"runs": ["full"],
-                                         "index": str(out_dir / "context.md")})
+        "subtitle_source": {"kind": "none"}})
+    manifest.mark_done(state, "frames", {"context": str(out_dir / "context.md")})
     manifest.save_state(out_dir, state)
     monkeypatch.setattr(cli.media, "get_duration", lambda _v: 60.0)
     return video, out_dir
@@ -78,7 +73,6 @@ def test_a_changed_subtitle_also_reopens_frames(tmp_path, monkeypatch):
 
     result = _subtitles(video, out_dir)
 
-    assert result["skipped"] is False and result["source_kind"] == "sidecar"
+    assert result["skipped"] is False and result["subtitle_source"]["kind"] == "sidecar"
     assert not manifest.is_done(manifest.load_state(out_dir), "frames")
-    notes = json.loads((out_dir / "transcript.json").read_text(encoding="utf-8"))
-    assert any("字幕发生变化" in n for n in notes["source"]["notes"])
+    assert any("字幕发生变化" in note for note in result["subtitle_source"]["notes"])

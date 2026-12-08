@@ -42,9 +42,9 @@ analysis-video analyze <video>
 | --- | --- |
 | `run` | 执行 `next.command`，再查看新的 `next` |
 | `read` | 读取 `next.read`，撰写分析，将 UTF-8 正文通过标准输入交给 `next.command` |
-| `done` | 所有分析单元已有有效 review，向用户交付结果 |
+| `done` | 已有有效 review，向用户交付结果 |
 
-解析材料就绪后，Agent 仍需保存分析。每个单元各有一份 `reviews/<run>.md`；所有单元的 review 均为 `current` 才完成循环。`review` 的正文不参与画面检测，也不用于生成 HTML。
+解析材料就绪后，Agent 仍需保存分析。正文保存为 `review.md`，状态为 `current` 时完成循环。`review` 的正文不参与画面检测，也不用于生成 HTML。
 
 HTML 是自动生成的用户查看页，解析完成即可浏览；缺失或过期时 `next.command` 会提示运行 `report` 重建。Agent 理解视频应读取 `context.md`、必要的 JSON 和截图，只向用户提供 HTML 链接；明确调试网页时除外。
 
@@ -52,7 +52,7 @@ HTML 是自动生成的用户查看页，解析完成即可浏览；缺失或过
 
 先看 `next.cost` 或 `context.md` 开头的图片数量和估算成本，再决定读图范围。估算规则随结果提供，不是通用计费承诺。
 
-- 顶层 `context.md` 是单元索引；实际内容在 `runs/<run>/context.md`。
+- `context.md` 直接包含全片图文。
 - 每节对应一个画面状态，或同一句讲解期间经过的多个状态，附出现时间和对白。
 - 同节多张图可表示初始与最终状态，例如逐步写满的板书。
 - 优先读 `read/` 中的缩小副本；文字看不清时打开 `frames/` 下同名原图。
@@ -60,13 +60,5 @@ HTML 是自动生成的用户查看页，解析完成即可浏览；缺失或过
 - `metadata.json` 是审计记录，按需查具体字段，无需逐行通读。
 
 缺少特定时刻的证据时，再用 `frame --at` 补帧并说明原因。补帧存于 `requested/`，记录到 JSON 和 HTML，不加入 `context.md`，也没有缩小阅读副本。
-
-## 分段分析
-
-```sh
-analysis-video analyze <video> --range 120-300 --range 900-1200
-```
-
-不传范围时生成 `full` 单元。每个 `--range` 生成独立单元，允许重叠但不合并，同一时刻在不同单元中的画面分组可能不同。选定一个单元连贯阅读，并分别提交 review；合写一份不会完成其他单元。
 
 阈值调整可能改变图片数量和材料内容。尽量在阅读前确定参数；材料变化后，原 review 保留，但会被标记为 `stale`，需要重新阅读并提交。图片预算与调参见 `frames`。

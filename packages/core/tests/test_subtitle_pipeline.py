@@ -69,11 +69,14 @@ def test_analysis_with_or_without_subtitles(tmp_path, capsys, has_subtitles):
     result = json.loads(capsys.readouterr().out)
     stage = result["stages"][1]
     assert stage["stage"] == "subtitles"
-    assert stage["source_kind"] == ("sidecar" if has_subtitles else "none")
+    assert stage["subtitle_source"]["kind"] == ("sidecar" if has_subtitles else "none")
     root = Path(result["out_dir"])
-    transcript = json.loads((root / "transcript.json").read_text(encoding="utf-8"))
+    assert not (root / "transcript.json").exists()
+    assert cli.main(["subtitles", str(root), "--segments"]) == 0
+    transcript = json.loads(capsys.readouterr().out)
     assert bool(transcript["segments"]) is has_subtitles
-    unit = root / "runs/full"
+    assert not (root / "runs").exists()
+    unit = root
     assert ("讲解 1" in (unit / "context.md").read_text(encoding="utf-8")) is has_subtitles
     assert (unit / "report.html").is_file()
     assert json.loads((unit / "frames.json").read_text(encoding="utf-8"))
@@ -87,7 +90,7 @@ def test_frames_can_follow_split_without_subtitles_command(tmp_path, capsys):
     assert cli.main(["split", str(video)]) == 0
     capsys.readouterr()
     assert cli.main(["frames", str(video)]) == 0
-    assert json.loads(capsys.readouterr().out)["runs"]
+    assert json.loads(capsys.readouterr().out)["context"]
 
 
 @pytest.mark.parametrize("command", ["analyze", "subtitles"])
@@ -118,8 +121,75 @@ def test_adding_then_ignoring_then_restoring_subtitles(tmp_path, capsys, monkeyp
             args.append("--no-subtitles")
         assert cli.main(args) == 0
         json.loads(capsys.readouterr().out)
-        transcript = json.loads((root / "transcript.json").read_text(encoding="utf-8"))
+        assert cli.main(["subtitles", str(root), "--segments"]) == 0
+        transcript = json.loads(capsys.readouterr().out)
         expected = subtitle_state in ("added", "restored")
         assert bool(transcript["segments"]) is expected
-        assert ("讲解 1" in (root / "runs/full/context.md").read_text(encoding="utf-8")) is expected
-        assert (root / "runs/full/report.html").is_file()
+        assert ("讲解 1" in (root / "context.md").read_text(encoding="utf-8")) is expected
+        assert (root / "report.html").is_file()
+
+
+def test_report_rejects_changed_or_missing_subtitle(tmp_path, capsys):
+    video = tmp_path / "lecture.mp4"
+    _write_video(video)
+    subtitle = video.with_suffix(".srt")
+    subtitle.write_text(SRT, encoding="utf-8")
+    assert cli.main(["analyze", str(video)]) == 0
+    root = Path(json.loads(capsys.readouterr().out)["out_dir"])
+    unit = root
+    metadata = json.loads((unit / "metadata.json").read_text(encoding="utf-8"))
+    assert {"transcript", "params", "rejected"}.isdisjoint(metadata)
+    assert all(set(frame) == {"time", "image", "screen"} for frame in metadata["frames"])
+    state = manifest.load_state(root)
+    assert set(state["stages"]["subtitles"]["outputs"]) == {"subtitle_source"}
+    assert not state["stages"]["frames"]["outputs"]
+    assert all("dialogue" not in frame for frame in metadata["frames"])
+    records = json.loads((unit / "frames.json").read_text(encoding="utf-8"))["records"]
+    assert all("dialogue" not in frame for frame in records)
+    html = unit / "report.html"
+    before = html.read_bytes()
+    updated = SRT.replace("讲解", "旁白")
+    subtitle.write_text(updated, encoding="utf-8")
+    assert len(updated.encode()) == len(SRT.encode())
+    assert cli.main(["report", str(root)]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["kind"] == "subtitle-source-changed"
+    assert html.read_bytes() == before
+    assert cli.main(["analyze", str(video)]) == 0
+    capsys.readouterr()
+    assert "旁白 1" in (unit / "context.md").read_text(encoding="utf-8")
+    subtitle.unlink()
+    assert cli.main(["report", str(root)]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["kind"] == "subtitle-source-changed"
+
+
+@pytest.mark.parametrize("command,flag,value", [
+    ("analyze", "--range", "0-1"), ("frames", "--range", "0-1"),
+    ("frame", "--run", "full"), ("report", "--run", "full"), ("review", "--run", "full"),
+])
+def test_removed_interval_options_are_rejected(command, flag, value):
+    extra = ["--at", "1", "--reason", "检查"] if command == "frame" else []
+    with pytest.raises(CliError, match="unrecognized arguments"):
+        cli.build_parser().parse_args([command, "video.mp4", *extra, flag, value])
+
+
+def test_rebuilding_full_frames_preserves_review_and_requested(tmp_path, capsys):
+    video = tmp_path / "lecture.mp4"
+    _write_video(video)
+    root = tmp_path / "analysis"
+    assert cli.main(["analyze", str(video), "--out", str(root)]) == 0
+    capsys.readouterr()
+    assert cli.main(["frame", str(root), "--at", "1", "--reason", "检查"]) == 0
+    request = json.loads(capsys.readouterr().out)
+    image = root / request["image"]
+    image_bytes = image.read_bytes()
+    review = root / "review.md"
+    review.write_text("保留已有分析", encoding="utf-8")
+    stale_frame = root / "frames" / "old.jpg"
+    stale_frame.write_bytes(b"old")
+    assert cli.main(["frames", str(root)]) == 0
+    assert not stale_frame.exists()
+    assert review.read_text(encoding="utf-8") == "保留已有分析"
+    assert image.read_bytes() == image_bytes
+    metadata = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["requested"][0]["image"] == request["image"]
+    assert (root / "report.html").is_file()

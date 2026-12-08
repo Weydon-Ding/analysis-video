@@ -10,7 +10,6 @@ from datetime import datetime
 from pathlib import Path
 
 SCHEMA = "analysis-video/review@1"
-REVIEWS_DIRNAME = "reviews"
 
 # 限制正文大小，防止错误连接 stdin 时将视频等巨量数据读入内存；应明确报输入错误。
 MAX_BYTES = 1024 * 1024
@@ -28,13 +27,8 @@ _META = re.compile(_BEGIN_PATTERN + r"\s*\n<!--\s*(\{.*?\})\s*-->", re.DOTALL)
 _BLOCK = re.compile(_BEGIN_PATTERN + r".*?" + re.escape(END) + r"\n*", re.DOTALL)
 
 
-def reviews_dir(out_dir: Path) -> Path:
-    return out_dir / REVIEWS_DIRNAME
-
-
-def review_path(out_dir: Path, run: str) -> Path:
-    """报告放在分析单位目录之外，避免 runs.reset_unit 清空目录时删掉 AI 报告。requested 的保留机制只处理目录，不适合插入单个报告文件。"""
-    return reviews_dir(out_dir) / f"{run}.md"
+def review_path(out_dir: Path) -> Path:
+    return out_dir / "review.md"
 
 
 def sha256_of(path: Path) -> str:
@@ -53,22 +47,21 @@ def normalize(text: str) -> str:
     return body.lstrip("\n").rstrip() + "\n"
 
 
-def render_header(*, run: str, unit_rel: str, context_rel: str, context_sha: str,
+def render_header(*, context_rel: str, context_sha: str,
                   video_name: str, version: str, at: str) -> str:
     """核心管理的报告头部，机器信息保存为 HTML 注释中的 JSON，具有独立 schema。
 
 只写引用路径，不固化阈值、画面数量或转录来源，避免重跑后留下过期事实。路径以 out_dir 为基准，不写主机绝对路径；报告可分享、导出和移动，原视频位置由 state.json 单独管理。"""
-    meta = json.dumps({"schema": SCHEMA, "run": run, "context": context_rel,
+    meta = json.dumps({"schema": SCHEMA, "context": context_rel,
                        "context_sha256": context_sha, "at": at, "version": version},
                       ensure_ascii=False, sort_keys=True)
     return "\n".join([
         BEGIN,
         f"<!-- {meta} -->",
-        f"# {video_name} — {run}",
+        f"# {video_name}",
         "",
         "| 项目 | 值 |",
         "|---|---|",
-        f"| 分析单元 | `{run}` — `{unit_rel}` |",
         f"| 阅读材料 | `{context_rel}` · sha256 `{context_sha[:16]}…` |",
         f"| 源视频 | `{video_name}` |",
         f"| 撰写时间 | {at} · analysis-video {version} |",
@@ -98,18 +91,18 @@ def compose(body: str, header: str) -> str:
     return header + normalize(body)
 
 
-def status(out_dir: Path, run: str, context_path: Path) -> dict:
+def status(out_dir: Path, context_path: Path) -> dict:
     """报告状态：missing 文件缺失；unreadable 头部损坏；stale 上下文已变化；current 与当前上下文一致。"""
-    path = review_path(out_dir, run)
+    path = review_path(out_dir)
     if not path.exists():
-        return {"run": run, "state": "missing", "path": str(path)}
+        return {"state": "missing", "path": str(path)}
     text = path.read_text(encoding="utf-8")
     meta = parse_header(text)
     if meta is None:
-        return {"run": run, "state": "unreadable", "path": str(path)}
+        return {"state": "unreadable", "path": str(path)}
     now = sha256_of(context_path) if context_path.exists() else None
     state = "current" if now is not None and meta["context_sha256"] == now else "stale"
-    return {"run": run, "state": state, "path": str(path),
+    return {"state": state, "path": str(path),
             "at": meta.get("at"), "context_sha256": meta["context_sha256"],
             "context_sha256_now": now}
 

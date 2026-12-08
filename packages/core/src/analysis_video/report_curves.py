@@ -13,7 +13,7 @@ SCHEMA = "signals/2"
 
 
 def _root(unit: Path) -> Path:
-    return unit.parent.parent if unit.parent.name == "runs" else unit
+    return unit
 
 
 def _indices(series: list[np.ndarray], count: int) -> np.ndarray:

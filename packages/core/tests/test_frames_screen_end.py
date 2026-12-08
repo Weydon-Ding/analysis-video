@@ -328,22 +328,25 @@ def test_preset_reaches_output_and_does_not_leak(stub_pipeline, tmp_path):
 
     out = tmp_path / "preset.analysis"
     video = tmp_path / "v.mkv"
-    transcript = {"backend": "none", "model": None, "text": "", "segments": []}
+    video.write_bytes(b"video")
+    state = cli.manifest.load_state(out)
+    cli.manifest.mark_done(state, "split", {"video": str(video)})
+    cli.manifest.mark_done(state, "subtitles", {"subtitle_source": {"kind": "none"}})
+    cli.manifest.save_state(out, state)
     parser = cli.build_parser()
     params = cli._thresholds(parser.parse_args(["frames", str(video),
                                                 "--video-type", "screen_recording"]))
-    cli._run_unit(video, video, out, None, transcript, 10.0, params)
-    unit = out / "runs" / "full"
+    cli.run_frames(video, out, params)
+    unit = out
     assert (unit / "report.html").is_file()
-    for name in ("frames.json", "metadata.json"):
-        saved = json.loads((unit / name).read_text(encoding="utf-8"))["params"]
-        assert saved["video_type"] == "screen_recording"
-        assert saved["read_long_edge"] == 1280
-        assert saved["sharpness_threshold"] is None
+    saved = json.loads((unit / "frames.json").read_text(encoding="utf-8"))["params"]
+    assert saved["video_type"] == "screen_recording"
+    assert saved["read_long_edge"] == 1280
+    assert saved["sharpness_threshold"] is None
     assert Image.open(next((unit / "read").glob("*.jpg"))).size == (960, 540)
     assert params["video_type"] == "screen_recording", "多 run 不能消费掉预设参数"
     defaults = cli._thresholds(parser.parse_args(["frames", str(video)]))
-    cli._run_unit(video, video, out, None, transcript, 10.0, defaults)
+    cli.run_frames(video, out, defaults)
     saved = json.loads((unit / "frames.json").read_text(encoding="utf-8"))["params"]
     assert "video_type" not in saved
     assert saved["read_long_edge"] == 768

@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from . import METADATA_SCHEMA, STATE_SCHEMA
+from . import METADATA_SCHEMA, STATE_SCHEMA, align, subtitles
 from .errors import EXIT_INPUT, EXIT_ORDER, CliError
 
 
@@ -186,7 +186,7 @@ def mark_done(state: dict, stage: str, outputs: dict) -> None:
 
 
 def invalidate_stage(state: dict, stage: str) -> None:
-    """输入变化时清除阶段完成标记，不删除产物；重跑阶段由 runs.reset_unit 统一负责替换文件，避免双重删除责任。"""
+    """输入变化时清除阶段完成标记，不删除产物。"""
     state["stages"].pop(stage, None)
 
 
@@ -194,30 +194,17 @@ def build_metadata(video_path: Path, transcript: dict, build: dict,
                    screens: list[tuple[float, float]]) -> dict:
     """screens 为必填项，不允许用空列表默认值掩盖缺失。align.screen_periods 保证至少一个画面，context.render 依赖这一约束。"""
     accepted = [r for r in build["records"] if r["status"] == "accepted"]
-    rejected = [r for r in build["records"] if r["status"] == "rejected"]
 
     frames = []
     for r in accepted:
         f: dict = {
             "time": round(r["time"], 2),
             "image": r["image"],
-            "sources": r["sources"],
             "screen": r["screen"],
             "interval": r["interval"],
             "dialogue": r["dialogue"],
-            # 采纳前已测量亮度，因此采纳记录必须包含判定依据，不能提供掩盖缺失的默认值。
-            "yavg": r["yavg"],
         }
         frames.append(f)
-
-    rejected_out = []
-    for r in rejected:
-        # 包括淘汰项在内的全部记录都必须有 screen，避免丢失候选全被淘汰的画面；缺失时应暴露错误。
-        entry: dict = {"time": round(r["time"], 2), "sources": r["sources"],
-                       "screen": r["screen"],
-                       "reject_reason": r["reject_reason"], "image": r["image"]}
-        # 记录合并目标，便于追查去重判定。
-        rejected_out.append(entry)
 
     return {
         "schema": METADATA_SCHEMA,
@@ -226,14 +213,11 @@ def build_metadata(video_path: Path, transcript: dict, build: dict,
             "duration": round(build["duration"], 2),
             "fps": build["fps"],
         },
-        # 保存实际分析窗口；全视频为 [0, duration]，以区分空白区间与未分析区间。
-        "window": build["window"],
         # 画面区间列表保留无图片的画面，否则其对白也会丢失，实测损失曾达 64%。
         "screens": [[round(a, 2), round(b, 2)] for a, b in screens],
         # 读取副本的目录、数量和成本来自 budget.summary，供 context 图片引用和 next.artifacts[].cost 使用。无默认值；缺失的旧格式应由模式检查拒绝。
         "images": build["images"],
         "frames": frames,
-        "rejected": rejected_out,
         # 按需提取记录由 _merge_requested 更新；键必须始终存在，无请求时为空列表。
         "requested": [],
         "transcript": {
@@ -242,8 +226,9 @@ def build_metadata(video_path: Path, transcript: dict, build: dict,
             "text": transcript["text"],
             "segments": transcript["segments"],
         },
-        "transcript_file": "transcript.json",
-        "params": build["params"],
+        "subtitle_source": {key: value for key, value in transcript.get("source", {"kind": "none"}).items()
+                            if key in ("kind", "path", "track", "format", "language", "sha256")
+                            and value is not None},
     }
 
 
@@ -256,8 +241,33 @@ def load_metadata(out_dir: Path, command_hint: str | None = None) -> dict:
         raise CliError(EXIT_ORDER, "metadata-missing",
                        "metadata.json 不存在 — 请先运行 frames 阶段",
                        hint=command_hint)
-    return _require_schema(p, json.loads(p.read_text(encoding="utf-8")), METADATA_SCHEMA)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if data.get("schema") == "analysis-video/metadata@3":
+        return data
+    metadata = _require_schema(p, data, METADATA_SCHEMA)
+    transcript = subtitles.read_selected(metadata["subtitle_source"])
+    metadata["transcript"] = transcript
+    periods = metadata["screens"]
+    if periods:
+        scoped = align.segments_in(transcript["segments"], periods[0][0], periods[-1][1])
+        by_screen = align.assign_segments(scoped, periods)
+        for frame in metadata["frames"]:
+            frame["interval"] = periods[frame["screen"]]
+            frame["dialogue"] = by_screen.get(frame["screen"], [])
+    return metadata
+
+
+def without_dialogue(records: list[dict]) -> list[dict]:
+    return [{key: value for key, value in record.items() if key not in ("dialogue", "said_at")}
+            for record in records]
 
 
 def save_metadata(out_dir: Path, metadata: dict) -> None:
-    write_json_atomic(out_dir / "metadata.json", metadata)
+    if metadata["schema"] == "analysis-video/metadata@3":
+        write_json_atomic(out_dir / "metadata.json", metadata)
+        return
+    data = {**metadata, "frames": [{key: frame[key] for key in ("time", "image", "screen")}
+                                   for frame in metadata["frames"]],
+            "requested": without_dialogue(metadata["requested"])}
+    data.pop("transcript")
+    write_json_atomic(out_dir / "metadata.json", data)

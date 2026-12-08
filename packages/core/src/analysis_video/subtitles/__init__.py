@@ -321,5 +321,26 @@ def result_from_file(path: Path, *, kind: str) -> tuple[dict | None, list[str]]:
     text, encoding = decode_bytes(data)
     notes = [] if encoding.startswith("utf-8") else [f"已使用 {encoding} 编码读取"]
     cues, parse_notes = parse(text, fmt)
-    return result_from_cues(cues, kind=kind, fmt=fmt, path=path,
-                            language=language_of(path), notes=notes + parse_notes)
+    result, notes = result_from_cues(cues, kind=kind, fmt=fmt, path=path,
+                                    language=language_of(path), notes=notes + parse_notes)
+    if result is not None:
+        from hashlib import sha256
+
+        result["source"]["sha256"] = sha256(data).hexdigest()
+    return result, notes
+
+
+def read_selected(source: dict) -> dict:
+    """读取本次分析选中的字幕，不回退到其他文件。"""
+    from ..errors import EXIT_INPUT, CliError
+    from .base import empty_result
+
+    if source["kind"] == "none":
+        return empty_result()
+    path = Path(source["path"])
+    result, _ = result_from_file(path, kind=source["kind"])
+    if result is None or result["source"]["sha256"] != source["sha256"]:
+        raise CliError(EXIT_INPUT, "subtitle-source-changed",
+                       f"本次分析使用的字幕已变更或不可读：{path}",
+                       hint="恢复原字幕，或重新运行 analyze 以采用当前字幕")
+    return result
