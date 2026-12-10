@@ -110,8 +110,8 @@ def _slide_output(draw: ImageDraw.ImageDraw) -> None:
     draw.rectangle((80, 176, WIDTH - 80, 470), fill=PANEL)
     lines = [
         ("## <start>-<end>s", ACCENT),
-        ("![](read/<the screen when it appeared>.jpg)", INK),
-        ("![](read/<the same screen, finished>.jpg)", INK),
+        ("![](frames/<the screen when it appeared>.jpg)", INK),
+        ("![](frames/<the same screen, finished>.jpg)", INK),
         ("<everything that was said while it was up>", INK),
     ]
     y = 212

@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 
 import numpy as np
 from PIL import Image
@@ -64,7 +65,7 @@ def test_translations_are_loaded_without_changing_source_or_review(analysis):
     assert not data["translationWarnings"]
     assert (unit / "metadata.json").read_bytes() == before
     assert not (root / "reviews").exists()
-    clean.clean(root, "images")
+    clean.clean(root, "cache")
     assert path.exists()
 
 
@@ -353,14 +354,12 @@ def test_report_command_does_not_run_parser(analysis, tmp_path, monkeypatch, cap
     assert (root / "detect_signals.npz").read_bytes() == before
 
 
-def test_cleaned_frames_fall_back_and_requested_frames_still_refresh(analysis):
+def test_legacy_cleaned_frames_fall_back_and_requested_frames_still_refresh(analysis):
     root, unit = analysis
     (unit / "read").mkdir()
     for name in ("a.jpg", "b.jpg"):
         Image.new("RGB", (8, 5)).save(unit / "read" / name)
-    for path in clean.targets(root, "images"):
-        assert path.resolve().is_relative_to(root.resolve())
-    clean.clean(root, "images")
+    shutil.rmtree(unit / "frames")
     (unit / "requested").mkdir()
     Image.new("RGB", (16, 9)).save(unit / "requested/extra.jpg")
     meta = module.read_json(unit / "metadata.json")

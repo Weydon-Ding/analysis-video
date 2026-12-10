@@ -2,21 +2,20 @@
 
 分析目录曾为原视频的 1.9~2.8 倍；移除 audio.wav 后，样例每分钟仍约占 3.93MB。直接删除整个目录会丢失 Agent 花费上下文撰写的报告，因此必须提供明确的清理边界。
 
-任何级别都保留：已有用户文档（包括 review.md）；report.html；字幕；context.md 引用的 read/；用户明确请求的 requested/；metadata.json、context.md、frames.json 等小型记录；仅约 40KB 但需全片解码才能重建的 detect_signals.npz 和 detect_adaptive.json。"""
+保留原图、已有用户文档、报告、字幕、旧版阅读副本、补帧和蒙版。"""
 import shutil
 from pathlib import Path
 
-# 清理级别累加：images 包含 cache 清理的内容，避免用户记忆不同组合及剩余状态。
-LEVELS = ("cache", "images")
+from . import cache
+from .errors import CliError, EXIT_INPUT
+
+LEVELS = ("cache",)
 
 _WHAT = {
-    "cache": "分离的视频资源（video.mkv）",
-    "images": "原始分辨率的帧（frames/）",
+    "cache": "视频流副本、检测缓存和缩略图（cache/）",
 }
 _COST = {
-    # 分离资源缺失时，_video_resource 会警告并回退到源视频；已验证同一视频流的帧保持一致。
-    "cache": "无影响 — 再次需要时直接读取源视频",
-    "images": "原图精细检查将不可用。context.md 引用阅读副本，仍可正常阅读",
+    "cache": "补帧直接读取源视频；重跑 frames 可恢复变化曲线；缩略图可按需重建",
 }
 
 
@@ -30,9 +29,10 @@ def _size(path: Path) -> int:
 
 def targets(out_dir: Path, level: str) -> list[Path]:
     """列出本级别要删除的路径，不检查存在性，由调用方过滤。"""
-    paths = [out_dir / "video.mkv"]
-    if level == "images":
-        paths.append(out_dir / "frames")
+    if level not in LEVELS:
+        raise ValueError(f"不支持的清理级别：{level}")
+    paths = [cache.directory(out_dir)]
+    paths.extend(path for name in cache.FILES if (path := out_dir / name).is_file())
     return paths
 
 
@@ -55,18 +55,25 @@ def survey(out_dir: Path) -> dict:
     return {"total_bytes": total, "total_mb": round(total / 1e6, 1), "levels": levels}
 
 
-def clean(out_dir: Path, level: str) -> dict:
+def clean(out_dir: Path, level: str, *, source: Path | None = None) -> dict:
     """执行删除并返回删除项目及释放空间；不存在的路径直接跳过，重复执行时报告零字节，保持幂等。"""
     removed, freed = [], 0
-    for lv in LEVELS[:LEVELS.index(level) + 1]:
-        for p in targets(out_dir, lv):
-            if not p.exists():
-                continue
-            freed += _size(p)
-            if p.is_dir():
-                shutil.rmtree(p)
-            else:
-                p.unlink()
-            removed.append(str(p))
+    paths = targets(out_dir, level)
+    for path in paths:
+        if not path.exists() and not path.is_symlink():
+            continue
+        inside = source is not None and (source.is_relative_to(path)
+                                         or source.resolve().is_relative_to(path.resolve()))
+        if path.is_symlink() or path.resolve() != out_dir.resolve() / path.name or inside:
+            raise CliError(EXIT_INPUT, "unsafe-output-directory", f"不能安全清理该路径：{path}")
+    for path in paths:
+        if not path.exists():
+            continue
+        freed += _size(path)
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+        removed.append(str(path))
     return {"level": level, "removed": removed, "freed_bytes": freed,
             "freed_mb": round(freed / 1e6, 1)}

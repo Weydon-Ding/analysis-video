@@ -3,19 +3,21 @@
 ### 目录布局
 
 ```text
-<video>.analysis/
+<视频名>.analysis/
 ├── state.json             # 阶段进度、原文件和格式版本
-├── video.mkv              # 无重编码的视频流副本，可清理
+├── cache/                 # 可整目录删除
+│   ├── video.mkv          # 无重编码的视频流副本
+│   ├── detect_signals.npz  # 信号缓存
+│   ├── detect_adaptive.json # 转场检测缓存（未启用蒙版时）
+│   └── read/              # 可从 frames/ 按需重建的缩略图
 ├── subs/                  # 提取的文字字幕轨
 ├── chapters.json          # 可选独立章节，视频内嵌章节优先
 ├── translations/          # 可选独立译文，供 HTML 展示
-├── detect_signals.npz     # 信号缓存
-├── detect_adaptive.json   # 检测缓存
 ├── detection-mask.png     # 显式检测范围预览（仅启用时生成）
+├── detection-mask-input.png # 图片蒙版的无损灰度副本（仅 --mask）
 ├── context.md            # 全片画面、时间与对白
 ├── report.html           # HTML 查看页
 ├── review.md             # Agent 提交的分析
-├── read/                 # 缩小阅读副本
 ├── frames/               # 原图及 rejected/ 候选
 ├── requested/            # 补帧与 requests.json
 ├── frames.json           # 候选判定与参数
@@ -90,12 +92,9 @@ review 为 `current` 时，`next.do` 才是 `done`。HTML 生成不依赖 review
 
 | 级别 | 删除 | 影响 |
 | --- | --- | --- |
-| `cache` | `video.mkv` | 后续需要解码时读取原视频 |
-| `images` | 上述内容及 `frames/` | 丢失原图细节，阅读副本仍在 |
+| `cache` | `cache/` 与旧版视频流和检测缓存 | 补帧读取原视频；重建 HTML 时仅保留取帧密度曲线，重跑 frames 可恢复检测曲线；用 thumbnail 按需恢复缩略图 |
 
-任何级别均保留 reviews、转录、`read/`、`requested/`、context、HTML、frames/metadata JSON 及两个检测缓存。清理可重复执行，已删文件不再次计入回收空间。原视频不删除。
-
-已有 HTML 内嵌截图仍可浏览；重建网页时可用阅读副本代替缺失原图，被删除的淘汰原图仅显示记录。重新运行 frames 可恢复从原视频重建的内容。
+工具未运行时可手动删除 `cache/`。原视频、`frames/`、review、字幕、`requested/`、context、HTML、蒙版和 JSON 均保留；旧版根目录的 `read/` 也保留，以免旧 Markdown 断图。已有 HTML 内嵌截图不受影响。
 
 ### 格式兼容与中断
 

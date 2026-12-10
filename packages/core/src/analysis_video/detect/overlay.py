@@ -54,9 +54,17 @@ def crop(img: np.ndarray, band: tuple[float, float]) -> np.ndarray:
     return img[a:b] if b - a >= 1 else img
 
 
-def content_area(img: np.ndarray, delta: float = 25.0) -> float:
+def content_area(img: np.ndarray, delta: float = 25.0, *, weights: np.ndarray | None = None) -> float:
     """返回与背景明显不同的像素比例，用于判断画面是否有内容。
 
 暗色主题中，正常帧与空白帧的平均亮度连续重叠，固定亮度阈值会误删内容；按偏离背景中位数的面积判断，能区分完全黑屏（0%）与有内容的帧（实测至少 0.21%）。"""
     a = np.asarray(img, dtype=np.float32)
-    return float((np.abs(a - float(np.median(a))) > delta).mean())
+    if weights is None:
+        background = float(np.median(a))
+    else:
+        order = np.argsort(a)
+        cumulative = np.cumsum(weights[order], dtype=np.float64)
+        half = cumulative[-1] / 2
+        low, high = np.searchsorted(cumulative, half, side="left"), np.searchsorted(cumulative, half, side="right")
+        background = float((a[order[low]] + a[order[high]]) / 2)
+    return float(np.average(np.abs(a - background) > delta, weights=weights))

@@ -11,6 +11,7 @@ import av
 from av.codec.codec import UnknownCodecError
 
 # 字幕标记与实体清理由 stt.subtitles 统一负责，保证内置和旁挂字幕规则一致。依赖单向 split → subtitles，不产生循环。
+from . import cache
 from .subtitles import clean_text
 
 # 字幕路径为 out_dir/subs/track{流索引}.srt，使用容器流索引而非枚举序号，与 source.track 一致，便于追溯。
@@ -39,7 +40,9 @@ class SplitResult(NamedTuple):
 def split_media(video_path: Path, out_dir: Path) -> SplitResult:
     """无音轨的视频是正常情况，返回 has_audio=False，由转录继续处理字幕或空结果。subtitles 始终为列表，无字幕时为空，不用 None 混淆未检查与不存在。"""
     out_dir.mkdir(parents=True, exist_ok=True)
-    video_only_path = out_dir / "video.mkv"
+    video_only_path = cache.write_path(out_dir, cache.VIDEO)
+    if video_only_path.exists() and video_only_path.samefile(video_path):
+        raise ValueError("源视频不能与分离视频缓存是同一文件")
     with av.open(str(video_path)) as probe:
         has_audio = len(probe.streams.audio) > 0
     _copy_video(video_path, video_only_path)

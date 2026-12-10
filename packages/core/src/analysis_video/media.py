@@ -27,6 +27,12 @@ def get_fps(path: Path) -> float:
         return float(rate)
 
 
+def get_frame_size(path: Path) -> tuple[int, int]:
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        return stream.width, stream.height
+
+
 def decode_gray_frames(path: Path, w: int = 64, h: int = 36, *,
                        interpolation: str = "BICUBIC") -> Iterator[tuple[float | None, np.ndarray]]:
     """流式产出（PTS 秒，float32 灰度数组），不全量载入。

@@ -5,7 +5,7 @@ metadata.json 保留完整诊断、判定和转录记录，供报告与诊断使
 以画面而非单帧为单位。跨越多个画面的句子只分配一次；没有独立对白的画面并入该句所属段落，避免把正在讲话的区间误标为静音，同时减少标题和 token（video1 实测减少 21%）。"""
 from pathlib import Path
 
-from . import align, budget
+from . import align
 
 
 def render(metadata: dict, video_name: str) -> str:
@@ -42,11 +42,11 @@ def render(metadata: dict, video_name: str) -> str:
     n_img = sum(len(v) for v in images.values())
     lines.append(f"画面 {len(periods)} 个 · 图片 {n_img} 张 · {duration:.0f} 秒")
     lines += ["",
-              f"图片是长边 {budget_info['long_edge']}px 的阅读副本 — "
-              f"打开全部 {budget_info['count']} 张约需 {budget_info['tokens']:,} token"
+              f"图片链接指向原图。供 Agent 阅读的缩略图长边最多 {budget_info['long_edge']}px，"
+              f"打开全部 {budget_info['count']} 张缩略图约需 {budget_info['tokens']:,} token"
               f"（{budget_info['rule']}）。预算不足时可选择性打开："
               "每个条目的时间段表示画面停留时长，停留较久的画面通常"
-              "承载更多信息。如需原始分辨率，`frames/` 中有同名文件。",
+              "承载更多信息。优先读 `cache/read/` 中的同名缩略图；缺失时按需运行 `thumbnail`。",
               "",
               "每个条目对应一个画面（或一句话讲述期间经过的多个画面）"
               " — 包含时间段、图片（按出现后→消失前排序）及期间的对白。", ""]
@@ -62,8 +62,7 @@ def render(metadata: dict, video_name: str) -> str:
         if not pics and not text:
             continue  # 既无图片也无对白的画面没有可输出内容。
         lines.append(f"## {round(start, 2)}-{round(end, 2)}s")
-        # 引用读取用副本；路径按同名文件、不同目录的规则生成，见 budget.read_path。
-        lines += [f"![视频截图 {time:.2f} 秒]({budget.read_path(path, budget_info['read_dir'])})"
+        lines += [f"![视频截图 {time:.2f} 秒]({path})"
                   for time, path in pics]
         if not pics:
             lines.append("（无图片 — 画面为空，未能提取）")

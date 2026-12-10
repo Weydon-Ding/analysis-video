@@ -161,13 +161,13 @@ def test_the_written_header_carries_no_host_path(tmp_path, monkeypatch, capsys):
     video = tmp_path / "home" / "\uc774\ub984" / "v.mkv"
     video.parent.mkdir(parents=True)
     video.write_bytes(b"\0")
-    out_dir = tmp_path / "home" / "\uc774\ub984" / "v.mkv.analysis"
+    out_dir = tmp_path / "home" / "\uc774\ub984" / "v.analysis"
     unit = out_dir
     unit.mkdir(parents=True, exist_ok=True)
     (unit / "context.md").write_text("# \ud654\uba74 1\n\ub300\uc0ac\n", encoding="utf-8")
 
     monkeypatch.setattr(sys, "stdin", _Stdin("## \uc694\uc57d\n\ubcf8\ubb38\n".encode()))
-    assert cli.main(["review", str(video), "--write", "-"]) == 0
+    assert cli.main(["review", str(video), "--out", str(out_dir), "--write", "-"]) == 0
     capsys.readouterr()
 
     text = review.review_path(out_dir).read_text(encoding="utf-8")

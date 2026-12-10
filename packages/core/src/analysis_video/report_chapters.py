@@ -7,6 +7,8 @@ from pathlib import Path
 
 import av
 
+from .writeback import read_segments
+
 
 def normalize(rows: list[dict], duration: float) -> list[dict]:
     if not isinstance(rows, list):
@@ -51,6 +53,13 @@ def embedded(video: Path, duration: float) -> list[dict]:
         return normalize(rows, duration)
 
 
+def analysis_segments(video: Path, duration: float) -> list[dict]:
+    data = read_segments(video)
+    if data is None:
+        return []
+    return normalize(data["segments"], duration)
+
+
 def load(unit: Path, video: Path, duration: float, window: list[float]) -> tuple[list[dict], str | None, list[str]]:
     chapters, source, warnings = [], None, []
     if video.is_file():
@@ -77,6 +86,13 @@ def load(unit: Path, video: Path, duration: float, window: list[float]) -> tuple
                     source = "sidecar"
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 warnings.append(f"无法读取 chapters.json：{exc}")
+    if not chapters and video.is_file():
+        try:
+            chapters = analysis_segments(video, duration)
+            if chapters:
+                source = "videolab.segments"
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            warnings.append(f"无法读取内嵌分析分段：{exc}")
     start, end = window
     visible = []
     for chapter in chapters:

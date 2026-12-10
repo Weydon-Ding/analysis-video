@@ -112,7 +112,7 @@ def test_adding_then_ignoring_then_restoring_subtitles(tmp_path, capsys, monkeyp
     monkeypatch.setenv("ANALYSIS_VIDEO_STT", "invalid")
     video = tmp_path / "lecture.mp4"
     _write_video(video)
-    root = Path(f"{video}.analysis")
+    root = video.with_suffix(".analysis")
     for subtitle_state in ("absent", "added", "ignored", "restored"):
         if subtitle_state == "added":
             video.with_suffix(".srt").write_text(SRT, encoding="utf-8")

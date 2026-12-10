@@ -7,15 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
+from . import cache as cache_files
 from .detect.view import cache_key
 
 
 MAX_POINTS = 1600
 SCHEMA = "signals/2"
-
-
-def _root(unit: Path) -> Path:
-    return unit
 
 
 def _indices(series: list[np.ndarray], count: int) -> np.ndarray:
@@ -37,8 +34,7 @@ def _number(value: float) -> float:
 
 
 def load(unit: Path, window: list[float], *, full_signals: bool = False) -> tuple[dict | None, list[str]]:
-    root = _root(unit)
-    cache = root / "detect_signals.npz"
+    cache = cache_files.read_path(unit, cache_files.SIGNALS)
     if not cache.is_file():
         return None, []
     try:

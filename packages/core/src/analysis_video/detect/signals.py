@@ -57,6 +57,7 @@ def measure(video_path: Path, band: tuple[float, float], *,
 
     times.append(t0 if t0 is not None else 0.0)
     mask = view.mask(first.shape) if view is not None else None
+    weights = view.weights(first.shape)[mask] if view is not None and view.raster is not None else None
     anchor = first[mask] if mask is not None else overlay.crop(first, band)
     prev = anchor
     unsettled = False  # 超过阈值后尚未稳定。
@@ -66,9 +67,9 @@ def measure(video_path: Path, band: tuple[float, float], *,
         times.append(t if t is not None else i / fps)
         f = raw[mask] if mask is not None else overlay.crop(raw, band)
         delta = np.abs(f - prev)
-        anchor_diff = float(np.abs(f - anchor).mean()) / 255.0
-        inst_diff = float(delta.mean()) / 255.0
-        cut_area = float((delta > CUT_DELTA).mean())
+        anchor_diff = float(np.average(np.abs(f - anchor), weights=weights)) / 255.0
+        inst_diff = float(np.average(delta, weights=weights)) / 255.0
+        cut_area = float(np.average(delta > CUT_DELTA, weights=weights))
         anchor_series.append(anchor_diff)
         rate_series.append(inst_diff)
         area_series.append(cut_area)

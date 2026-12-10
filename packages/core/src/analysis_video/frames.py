@@ -11,9 +11,9 @@ import numpy as np
 from PIL import Image
 from skimage.metrics import structural_similarity as ssim
 
-from . import budget, media
+from . import budget, cache as cache_files, media
 from .detect import adaptive, events as events_mod, overlay, signals
-from .detect.view import DetectionView, MASK_NAME, SIGNAL_SHAPE, cache_key, gray_options
+from .detect.view import DetectionView, MASK_INPUT_NAME, MASK_NAME, SIGNAL_SHAPE, cache_key, gray_options, save_png
 from .errors import log
 
 # 使用实际 PTS 映射帧编号的 adaptive 缓存版本；v1 使用声明帧率近似。
@@ -50,10 +50,16 @@ def sharpness_score(img_path: Path, band: tuple[float, float] = (0.0, 1.0), *,
         rgb = np.asarray(image.convert("RGB"))
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     if view is not None:
-        mask = view.mask(gray.shape).astype(np.uint8)
+        weights = (view.weights(gray.shape) if view.raster is not None
+                   else view.mask(gray.shape).astype(np.uint8))
         kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-        interior = cv2.erode(mask, kernel).astype(bool)
+        interior_weights = cv2.erode(weights, kernel)
+        interior = interior_weights > 0
         values = cv2.Laplacian(gray, cv2.CV_64F)[interior]
+        if values.size and view.raster is not None:
+            sample_weights = interior_weights[interior]
+            mean = np.average(values, weights=sample_weights)
+            return float(np.average((values - mean) ** 2, weights=sample_weights))
         return float(values.var()) if values.size else 0.0
     return float(cv2.Laplacian(overlay.crop(gray, band), cv2.CV_64F).var())
 
@@ -72,10 +78,10 @@ def _dedup_signature(img_path: Path) -> np.ndarray:
         return np.asarray(resized, dtype=np.int16)
 
 
-def _dedup_difference(a: np.ndarray, b: np.ndarray) -> float:
+def _dedup_difference(a: np.ndarray, b: np.ndarray, weights: np.ndarray | None = None) -> float:
     """返回有明显 RGB 变化的网格比例，取值为 0~100。"""
     changed = np.max(np.abs(a - b), axis=-1) > DEDUP_PIXEL_TOLERANCE
-    return float(np.mean(changed) * 100.0)
+    return float(np.average(changed, weights=weights) * 100.0)
 
 
 def _pair_changed(video_path: Path, t_pre: float, t_trigger: float,
@@ -96,7 +102,7 @@ def _pair_changed(video_path: Path, t_pre: float, t_trigger: float,
 
 def _cached_signals(video_path: Path, out_dir: Path, *, view: DetectionView | None = None) -> dict:
     """只缓存时间序列和字幕带，不包含判定阈值；改阈值无需重新解码。"""
-    cache = out_dir / "detect_signals.npz"
+    cache = cache_files.read_path(out_dir, cache_files.SIGNALS)
     key = cache_key(view.config if view is not None else None)
     if cache.exists():
         with np.load(cache, allow_pickle=False) as data:
@@ -129,7 +135,8 @@ def _cached_signals(video_path: Path, out_dir: Path, *, view: DetectionView | No
                         **({"view": view} if view is not None else {}))
     r["row_change_freq"] = freq
     np.savez_compressed(
-        cache, schema=SIGNALS_SCHEMA, view_key=key, fps=r["fps"], band=np.array(band),
+        cache_files.write_path(out_dir, cache_files.SIGNALS),
+        schema=SIGNALS_SCHEMA, view_key=key, fps=r["fps"], band=np.array(band),
         time_series=r["time_series"], anchor_series=r["anchor_series"],
         rate_series=r["rate_series"], area_series=r["area_series"],
         # 保存锚点更新位置，以区分图中锯齿来自画面恢复还是参照改变。
@@ -140,7 +147,7 @@ def _cached_signals(video_path: Path, out_dir: Path, *, view: DetectionView | No
 
 def _cached_adaptive(video_path: Path, out_dir: Path, duration: float,
                      frame_times) -> list[dict]:
-    cache = out_dir / "detect_adaptive.json"
+    cache = cache_files.read_path(out_dir, cache_files.ADAPTIVE)
     if cache.exists():
         cached = json.loads(cache.read_text(encoding="utf-8"))
         # v1 使用声明帧率，容器头错误会使全部时间偏移。无版本的旧缓存必须作废重建，不能继续复用。
@@ -156,8 +163,8 @@ def _cached_adaptive(video_path: Path, out_dir: Path, duration: float,
         # AdaptiveDetector 不跟踪转场完成状态，需要事后选择稳定帧。
         stable = adaptive.pick_stable_time(video_path, t, duration)
         entries.append({"detected_at": t, "time": stable})
-    cache.write_text(json.dumps({"schema": ADAPTIVE_SCHEMA, "entries": entries}),
-                     encoding="utf-8")
+    cache_files.write_path(out_dir, cache_files.ADAPTIVE).write_text(
+        json.dumps({"schema": ADAPTIVE_SCHEMA, "entries": entries}), encoding="utf-8")
     return entries
 
 
@@ -195,7 +202,7 @@ def build_frames(video_path: Path, out_dir: Path, *,
         event_sources = view_event_sources(view, event_sources)
     frames_dir = out_dir / "frames"
     rejected_dir = frames_dir / "rejected"
-    read_dir = out_dir / budget.READ_DIRNAME
+    read_dir = budget.read_directory(out_dir)
     frames_dir.mkdir(parents=True, exist_ok=True)
     read_dir.mkdir(parents=True, exist_ok=True)
     # 仅在确实淘汰图片时创建 rejected/，避免空目录使目录项数量与图片数不符。
@@ -260,6 +267,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
     accepted: list[dict] = []
     recent_signatures: list[np.ndarray] = []
     read_sizes: list[tuple[int, int]] = []
+    mask = view.mask(SIGNAL_SHAPE) if view is not None else None
+    weights = view.weights(SIGNAL_SHAPE)[mask] if view is not None and view.raster is not None else None
 
     def gate(c: dict, img: Path) -> None:
         """提取后进行内容量筛选，更新候选判定及 records/accepted。
@@ -282,8 +291,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
         else:
             with Image.open(img) as image:
                 rgb = np.asarray(image.convert("RGB").resize(SIGNAL_SHAPE[::-1], Image.Resampling.NEAREST))
-            pixels = np.asarray(Image.fromarray(rgb).convert("L"))[view.mask(SIGNAL_SHAPE)]
-        area = overlay.content_area(pixels)
+            pixels = np.asarray(Image.fromarray(rgb).convert("L"))[mask]
+        area = overlay.content_area(pixels, weights=weights)
         c["yavg"] = round(media.yavg(img), 2)
         c["content_area"] = round(area, 4)
         reject_reason = None
@@ -297,8 +306,8 @@ def build_frames(video_path: Path, out_dir: Path, *,
         signature = None
         if reject_reason is None and dedup_threshold is not None:
             signature = (_dedup_signature(img) if rgb is None
-                         else rgb[view.mask(SIGNAL_SHAPE)].astype(np.int16))
-            distance = min((_dedup_difference(signature, previous)
+                         else rgb[mask].astype(np.int16))
+            distance = min((_dedup_difference(signature, previous, weights)
                             for previous in recent_signatures), default=None)
             if distance is not None:
                 c["duplicate_distance"] = round(distance, 3)
@@ -328,6 +337,11 @@ def build_frames(video_path: Path, out_dir: Path, *,
     records.sort(key=lambda r: r["time"])
 
     mask_path = out_dir / MASK_NAME
+    mask_input = out_dir / MASK_INPUT_NAME
+    if view is not None and view.raster is not None:
+        save_png(view.raster.image(), mask_input)
+    else:
+        mask_input.unlink(missing_ok=True)
     if view is None:
         mask_path.unlink(missing_ok=True)
     else:

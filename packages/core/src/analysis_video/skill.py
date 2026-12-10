@@ -60,9 +60,11 @@ description: >
 
 选择字幕时，读取 `analysis-video agent-guide --topic subtitles`。没有字幕时继续分析画面，不请求外部转录。
 
+若任务已提供校对后的转录且要求随视频迁移，对 MP4 在同一次 `analyze` 加上 `--write-back --transcript PATH --subtitle-language LANG`。它会复用同语言内嵌字幕，只补缺失的轨道，并把分段写入源文件。原生章节保留，用户提供的字幕文件不会被工具删除。
+
 ## 图片预算
 
-`next.cost` 给出 `context.md` 引用的图片数量和大致开销，这些图片已是缩小后的阅读副本。超出上下文预算时：
+`next.cost` 按缩略图估算阅读开销。`context.md` 链接指向原图；优先读 `cache/read/` 下的同名缩略图，缺失时运行 `analysis-video thumbnail <分析目录> frames/<文件名>.jpg`。需要细节时再读原图。旧版 Markdown 若直接链接 `read/`，沿用其链接。超出上下文预算时：
 
 - **先少读图片。** `context.md` 标注了各画面的持续时间，可优先读取停留较久的画面。
 - **再调整检测粒度。** 在 `analyze` 中提高 `--cut-area-threshold`，以减少图片、牺牲部分细节。默认值、建议值和取舍从 `agent-guide` 获取，本文件不保存这些数值。
@@ -70,7 +72,7 @@ description: >
 
 重新检测会重写 `context.md`，旧报告将被标为过期，`next` 会要求重新分析。因此应在阅读前确定阈值。
 
-分析目录可能比原视频更大，工具不会自动清理。`analysis-video clean <video>` 仅列出占用及可清理内容，指定 `--level` 才会删除；报告、转录文本和阅读副本会保留。用户关注磁盘占用时说明这一点。
+分析目录可能比原视频更大，工具不会自动清理。`analysis-video clean <video>` 仅预览；指定 `--level cache` 才清理缓存，原图、报告和字幕保留。
 
 ## 使用约定
 

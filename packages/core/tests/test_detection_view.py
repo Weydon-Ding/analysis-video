@@ -6,8 +6,8 @@ from PIL import Image
 import pytest
 
 from analysis_video import cli, frames, report, report_curves
-from analysis_video.detect import signals
-from analysis_video.detect.view import DetectionView, MASK_NAME, SIGNAL_SHAPE, parse_rect
+from analysis_video.detect import overlay, signals
+from analysis_video.detect.view import DetectionView, MASK_INPUT_NAME, MASK_NAME, RasterMask, SIGNAL_SHAPE, parse_rect
 
 
 def test_mask_is_roi_minus_union_and_preview_matches(tmp_path):
@@ -125,3 +125,87 @@ def test_cli_preview_cache_and_original_frames(tmp_path, monkeypatch, capsys):
     assert len(measured) == 3 and measured[-1] is None and len(adaptive_calls) == 1
     assert not (analysis / MASK_NAME).exists()
     assert report.build_data(analysis)["detectionMask"] is None
+
+
+def test_gray_weights_change_metrics_and_preview(monkeypatch, tmp_path):
+    grayscale = np.full(SIGNAL_SHAPE, 255, dtype=np.uint8)
+    grayscale[:, 32:48] = 128
+    grayscale[:, 48:] = 0
+    path = tmp_path / "mask.bmp"
+    Image.fromarray(grayscale).save(path)
+    view = DetectionView(raster=RasterMask.read(path))
+    first = np.zeros(SIGNAL_SHAPE, dtype=np.float32)
+    second = first.copy()
+    second[:, 32:] = 255
+    monkeypatch.setattr(signals.media, "get_fps", lambda path: 1.0)
+    monkeypatch.setattr(signals.media, "decode_gray_frames",
+                        lambda path, **kwargs: iter(enumerate((first, second))))
+    result = signals.measure(tmp_path / "clip.mkv", (0, 1), view=view,
+                             anchor_threshold=0.02, rate_threshold=0.01, cut_area_threshold=0.02)
+    expected = 128 / (2 * 255 + 128)
+    for name in ("anchor_series", "rate_series", "area_series"):
+        assert result[name][1] == pytest.approx(expected)
+    valid = view.mask(SIGNAL_SHAPE)
+    weights = view.weights(SIGNAL_SHAPE)[valid]
+    assert overlay.content_area(second[valid], weights=weights) == pytest.approx(expected)
+    assert frames._dedup_difference(first[valid, None], second[valid, None], weights) == pytest.approx(100 * expected)
+    changed_only_in_black = first.copy()
+    changed_only_in_black[:, 48:] = 255
+    assert view.similarity(first, changed_only_in_black) == pytest.approx(1)
+    preview = tmp_path / MASK_NAME
+    view.render(preview)
+    with Image.open(preview) as image:
+        np.testing.assert_array_equal(np.asarray(image)[::8, ::8], grayscale)
+
+
+def test_file_mask_cli_cache_and_snapshot(tmp_path, monkeypatch, capsys):
+    video = tmp_path / "clip.mkv"
+    analysis = tmp_path / "analysis"
+    path = tmp_path / "mask.png"
+    _write_clip(video)
+    grayscale = np.full(SIGNAL_SHAPE, 255, dtype=np.uint8)
+    grayscale[:, 32:] = 0
+    Image.fromarray(grayscale).save(path)
+    measures = []
+    original = signals.measure
+
+    def measure(*args, **kwargs):
+        measures.append(kwargs["view"].config)
+        return original(*args, **kwargs)
+
+    def run(command, *options, expected=0):
+        assert cli.main([command, str(video), "--out", str(analysis), *map(str, options)]) == expected
+        return json.loads(capsys.readouterr().out)
+
+    monkeypatch.setattr(signals, "measure", measure)
+    run("analyze", "--mask", path)
+    snapshot = analysis / MASK_INPUT_NAME
+    details = analysis / "frames.json"
+    assert snapshot.exists()
+    initial = details.read_bytes()
+    assert [event["time"] for event in json.loads(initial)["events"]] == [4.0]
+    run("frames", "--mask", path, "--anchor-threshold", "0.03")
+    assert len(measures) == 1
+    unchanged = details.read_bytes()
+
+    transparent = tmp_path / "transparent.png"
+    Image.new("RGBA", (64, 36), (255, 255, 255, 128)).save(transparent)
+    bad_aspect = tmp_path / "square.bmp"
+    Image.new("L", (48, 48), 255).save(bad_aspect)
+    empty = tmp_path / "empty.png"
+    Image.new("L", (64, 36), 0).save(empty)
+    for flags in [("--mask", transparent), ("--mask", bad_aspect), ("--mask", empty),
+                  ("--mask", path, "--exclude", "0,0,0.1,0.1")]:
+        assert run("frames", *flags, expected=2)["error"]["kind"] == "invalid-detection-view"
+        assert details.read_bytes() == unchanged
+
+    grayscale[:, 32:] = 128
+    Image.fromarray(grayscale).save(path)
+    run("frames", "--mask", path)
+    assert len(measures) == 2 and measures[0] != measures[1]
+    path.unlink()
+    run("frame", "--at", "1", "--reason", "snapshot reproduction")
+    Image.new("L", (64, 36), 255).save(snapshot)
+    assert run("frame", "--at", "1.5", "--reason", "checksum", expected=2)["error"]["kind"] == "invalid-detection-view"
+    run("frames", "--roi", "0,0,0.5,1")
+    assert not snapshot.exists()

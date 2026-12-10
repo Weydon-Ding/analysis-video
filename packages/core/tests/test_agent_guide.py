@@ -99,11 +99,9 @@ def test_invalid_topic_is_a_usage_error(capsys):
 
 def test_cache_filenames_match_the_real_ones():
     """布局图中的缓存文件名必须与实际一致。"""
-    from analysis_video import frames as frames_mod
-    src = frames_mod.__file__
-    assert "detect_signals.npz" in GUIDE
-    assert "detect_adaptive.json" in GUIDE
-    with open(src, encoding="utf-8") as f:
-        code = f.read()
-    assert 'cache = out_dir / "detect_signals.npz"' in code
-    assert 'cache = out_dir / "detect_adaptive.json"' in code
+    from analysis_video import cache
+
+    outputs = render("outputs")
+    assert "cache/" in outputs
+    for name in cache.FILES:
+        assert name in outputs

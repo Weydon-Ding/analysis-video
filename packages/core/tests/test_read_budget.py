@@ -27,7 +27,7 @@ def test_the_reduced_copy_is_never_upscaled(tmp_path):
 
 def test_read_path_keeps_the_filename_and_swaps_the_directory():
     assert budget.read_path("frames/scene_007_t0012.30.jpg") == \
-        "read/scene_007_t0012.30.jpg"
+        "cache/read/scene_007_t0012.30.jpg"
 
 
 def test_summary_carries_both_the_count_and_the_cost():
@@ -108,6 +108,5 @@ def test_an_accepted_candidate_keeps_both_resolutions(monkeypatch, tmp_path):
     name = Path(accepted[0]["image"]).name
     assert Image.open(out / "frames" / name).size == (960, 540)
     assert Image.open(out / budget.READ_DIRNAME / name).size == (768, 432)
-    # context 的路径生成规则须与实际布局一致。
     ref = budget.read_path(accepted[0]["image"], r["images"]["read_dir"])
-    assert (out / ref).exists(), f"context.md 将引用的 {ref} 不存在"
+    assert (out / ref).is_file()

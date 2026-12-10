@@ -143,8 +143,8 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run", type=Path,
-                    default=root / "docs/media/demo-pipeline.mp4.analysis/runs/full",
-                    help="分析单元目录（包含 context.md 和 read/）")
+                    default=root / "docs/media/demo-pipeline.analysis",
+                    help="分析目录（包含 context.md 和其引用的图片）")
     ap.add_argument("--out", type=Path, default=root / "docs/media/context-example.png")
     args = ap.parse_args()
 

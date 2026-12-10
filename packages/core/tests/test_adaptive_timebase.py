@@ -54,7 +54,7 @@ def test_v1_adaptive_cache_is_rejected(monkeypatch, tmp_path):
     entries = frames_mod._cached_adaptive(tmp_path / "v.mkv", out, 100.0, [0.0, 1.0])
     assert entries == [{"detected_at": 12.5, "time": 14.0}], "应丢弃旧缓存并重新检测"
 
-    stored = json.loads((out / "detect_adaptive.json").read_text())
+    stored = json.loads((out / "cache" / "detect_adaptive.json").read_text())
     assert stored["schema"] == frames_mod.ADAPTIVE_SCHEMA
     assert frames_mod._cached_adaptive(tmp_path / "v.mkv", out, 100.0, [0.0, 1.0]) == entries
 

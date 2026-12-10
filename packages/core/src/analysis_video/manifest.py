@@ -69,8 +69,29 @@ Path.resolve() 会改变用户指定链接对应的分析目录名称，使既�
 
 
 def analysis_dir(video: Path) -> Path:
-    """默认分析目录为 <视频>.analysis/。"""
-    return video.parent / f"{video.name}{ANALYSIS_SUFFIX}"
+    """优先复用同源目录，否则使用未被占用的最短名称。"""
+    candidates = dict.fromkeys(video.with_name(f"{name}{ANALYSIS_SUFFIX}")
+                               for name in (video.stem, video.name))
+    source = video.resolve()
+    available = None
+    for directory in candidates:
+        if not directory.exists() and not directory.is_symlink():
+            if available is None:
+                available = directory
+            continue
+        try:
+            state = json.loads(state_path(directory).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        recorded = state.get("source") if isinstance(state, dict) else None
+        if isinstance(recorded, dict) and isinstance(recorded.get("path"), str):
+            if Path(recorded["path"]) == source:
+                return directory
+    if available is not None:
+        return available
+    raise CliError(EXIT_INPUT, "analysis-dir-conflict", "默认分析目录已被占用",
+                   hint="请通过 --out 指定其他输出目录",
+                   details={"paths": [str(directory) for directory in candidates]})
 
 
 def resolve_out(video: Path, out: Path | None) -> Path:
@@ -89,7 +110,7 @@ def check_video(path: Path) -> Path:
     return absolute(path)
 
 
-def resolve_target(path: Path, out: Path | None = None) -> tuple[Path, Path]:
+def resolve_target(path: Path, out: Path | None = None, *, require_source: bool = True) -> tuple[Path, Path]:
     """将目标解析为（源视频，分析目录）。
 
 接受视频或已有 .analysis 目录；分析后的 status/report/frame/clean 操作可直接使用产物目录，原视频路径已在 state.json 中。目录目标不能同时指定 --out，以免两个输出位置产生歧义或被静默忽略。"""
@@ -118,7 +139,7 @@ def resolve_target(path: Path, out: Path | None = None) -> tuple[Path, Path]:
                             " 完成分析",
                        details={"path": str(out_dir)})
     video = Path(src)
-    if not video.exists():
+    if require_source and not video.exists():
         # 若只移动了产物或删除了原视频，在此明确报错，避免后续以不明原因失败。
         raise CliError(EXIT_INPUT, "source-missing",
                        f"state.json 指向的源视频不存在：{src}",

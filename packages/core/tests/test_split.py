@@ -114,8 +114,9 @@ def test_split_never_writes_an_audio_file(source, tmp_path):
     split.split_media(source, out)
 
     assert not (out / "audio.wav").exists()
-    assert sorted(p.name for p in out.iterdir()) == ["video.mkv"], \
-        "无字幕无音轨时 split 仅生成 video.mkv"
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
+        "cache/video.mkv",
+    ]
 
 
 def test_video_without_subtitles_reports_empty_list(source, tmp_path):

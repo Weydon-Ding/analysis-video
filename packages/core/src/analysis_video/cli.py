@@ -15,13 +15,15 @@ import sys
 from importlib.util import find_spec
 from pathlib import Path
 
-from . import (__version__, align, budget, context, errors, manifest, media)
+from PIL import Image
+
+from . import (__version__, align, budget, cache, context, errors, manifest, media)
 from . import clean as clean_mod
 from . import frames as frames_mod
 from . import split as split_mod
-from . import presets, report, review
+from . import presets, report, review, writeback
 from .agent_guide import GUIDE, TOPICS, render as render_guide
-from .detect.view import DetectionView, MASK_NAME, parse_rect
+from .detect.view import DetectionView, MASK_NAME, RasterMask, parse_rect
 from .installation import requirement
 from .errors import EXIT_DEPS, EXIT_INPUT, EXIT_OK, CliError, emit, log
 from . import subtitles
@@ -42,7 +44,13 @@ def shell_arg(value: str | Path) -> str:
 def stage_command(command: str, video: Path, out_dir: Path) -> str:
     """生成可直接执行的阶段命令，作为 hint 和 next 的共同来源。必须带上源视频路径和自定义 --out，避免缺参或在错误位置创建新分析。"""
     cmd = f"analysis-video {command} {shell_arg(video)}"
-    if out_dir != manifest.resolve_out(video, None):
+    try:
+        default = manifest.resolve_out(video, None)
+    except CliError as exc:
+        if exc.kind != "analysis-dir-conflict":
+            raise
+        default = None
+    if out_dir != default:
         cmd += f" --out {shell_arg(out_dir)}"
     return cmd
 
@@ -109,12 +117,13 @@ def run_split(video: Path, out_dir: Path) -> dict:
 
 def run_subtitles(video: Path, out_dir: Path, *,
                   force: bool = False, transcript: Path | None = None,
-                  no_subtitles: bool = False) -> dict:
+                  no_subtitles: bool = False, embedded_track: int | None = None) -> dict:
     """读取显式指定的字幕，否则取视频旁第一条字幕；都没有时写入空对白，继续画面分析。"""
     state = manifest.load_state(out_dir)
     manifest.check_source(state, video)
     # 先确定字幕来源，再计算指纹，避免两次扫描得到不同结果。
-    explicit, sidecar, notes = _subtitle_source(video, transcript, no_subtitles)
+    explicit, sidecar, notes = (_subtitle_source(video, transcript, no_subtitles)
+                                if embedded_track is None else (None, None, []))
     # 复用完成的转录前，先验证字幕输入及显式请求是否匹配。
     changed = manifest.check_subtitle_input(state, explicit or sidecar)
     split_info = manifest.require_done(
@@ -124,6 +133,7 @@ def run_subtitles(video: Path, out_dir: Path, *,
     if manifest.is_done(state, "subtitles") and not force:
         prev = state["stages"]["subtitles"]["outputs"]
         if (changed is None and _demand_met(prev, explicit)
+                and (embedded_track is None or prev["subtitle_source"]["track"] == embedded_track)
                 and state.get("subtitles_disabled", False) == no_subtitles):
             try:
                 subtitles.read_selected(prev["subtitle_source"])
@@ -140,8 +150,10 @@ def run_subtitles(video: Path, out_dir: Path, *,
         result = _read_transcript(
             explicit or sidecar, "explicit" if explicit else "sidecar", notes)
         if result is None:
-            result = _read_embedded(split_info["outputs"]["subtitles"],
-                                    duration, notes)
+            tracks = split_info["outputs"]["subtitles"]
+            if embedded_track is not None:
+                tracks = [track for track in tracks if track["track"] == embedded_track]
+            result = _read_embedded(tracks, duration, notes)
     if result is None:
         log("[subtitles] 没有可用字幕 — 继续画面分析")
         result = empty_result([*notes, "没有可用字幕，已跳过对白对齐"])
@@ -234,10 +246,10 @@ def _log_adopted(label: str, result: dict) -> None:
         f"（{result['source']['n_cues']} 条字幕）")
 
 
-def _video_resource(state: dict, original: Path) -> Path:
-    """优先读取分离的 video.mkv；文件已清理时警告并回退到同一视频流的源文件。前置阶段与格式检查已保证 outputs.video 字段存在，只需处理实际文件缺失。"""
-    v = Path(state["stages"]["split"]["outputs"]["video"])
-    if v.exists():
+def _video_resource(out_dir: Path, original: Path) -> Path:
+    """视频缓存缺失时直接读取源视频。"""
+    v = cache.read_path(out_dir, cache.VIDEO)
+    if v.is_file():
         return v
     log(f"[frames] 警告：分离的视频资源（{v}）不存在，直接使用源视频")
     return original
@@ -253,6 +265,8 @@ def run_frames(video: Path, out_dir: Path, thresholds: dict | None = None) -> di
     if view is not None:
         try:
             frames_mod.view_event_sources(view, frame_params.get("event_sources", frames_mod.DEFAULT_EVENT_SOURCES))
+            if view.raster is not None:
+                view.validate_size(media.get_frame_size(video))
         except ValueError as exc:
             raise CliError(EXIT_INPUT, "invalid-detection-view", str(exc)) from exc
     if not manifest.is_done(state, "subtitles"):
@@ -261,12 +275,12 @@ def run_frames(video: Path, out_dir: Path, thresholds: dict | None = None) -> di
     source = state["stages"]["subtitles"]["outputs"]["subtitle_source"]
     transcript = subtitles.read_selected(source)
     transcript["source"] = source
-    video_src = _video_resource(state, video)
+    video_src = _video_resource(out_dir, video)
     manifest.invalidate_stage(state, "frames")
     manifest.save_state(out_dir, state)
-    for directory in (out_dir / "frames", out_dir / budget.READ_DIRNAME):
+    for directory in (out_dir / "frames", budget.read_directory(out_dir)):
         if directory.is_dir():
-            if directory.resolve() != out_dir.resolve() / directory.name or directory.is_symlink():
+            if directory.resolve() != out_dir.resolve() / directory.relative_to(out_dir) or directory.is_symlink():
                 raise CliError(EXIT_INPUT, "unsafe-output-directory", f"不是分析目录内的普通目录：{directory}")
             shutil.rmtree(directory)
     build = frames_mod.build_frames(video_src, out_dir, **frame_params)
@@ -361,11 +375,14 @@ def run_frame_at(video: Path, out_dir: Path, at: float, reason: str) -> dict:
         return {**existing, "skipped": True, **_refresh_report(out_dir)}
 
     # 按需提取也应用稳定性和质量检查，但明确请求只警告、不拒绝。
-    video_src = _video_resource(state, video)
+    video_src = _video_resource(out_dir, video)
     details_path = out_dir / "frames.json"
     details = json.loads(details_path.read_text(encoding="utf-8")) if details_path.is_file() else {}
     config = details.get("params", {}).get("detection_view")
-    options = {"view": DetectionView.from_config(config)} if config is not None else {}
+    try:
+        options = {"view": DetectionView.from_config(config, out_dir)} if config is not None else {}
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise CliError(EXIT_INPUT, "invalid-detection-view", str(exc)) from exc
     stable = adaptive.pick_stable_time(video_src, at, duration, offset=0.3, **options)
     img = req_dir / f"req_{stable:07.2f}.jpg"
     # 按需提取保持原始分辨率，因为用户通常为了精查而指定单帧。阅读副本解决的是批量图片成本问题；该单帧不计入 images，需另在结果中报告其成本。
@@ -445,26 +462,91 @@ def cmd_frame(args) -> int:
     return EXIT_OK
 
 
+def cmd_thumbnail(args) -> int:
+    _, out_dir = manifest.resolve_target(args.video, args.out, require_source=False)
+    try:
+        images = json.loads((out_dir / "metadata.json").read_text(encoding="utf-8"))["images"]
+        path, size, reused = budget.thumbnail(out_dir, args.image, images["long_edge"])
+    except (OSError, ValueError, KeyError, TypeError, Image.DecompressionBombError) as exc:
+        raise CliError(EXIT_INPUT, "thumbnail-failed", str(exc)) from exc
+    emit({"ok": True, "image": str(path), "width": size[0], "height": size[1],
+          "image_tokens": budget.image_tokens(*size), "reused": reused})
+    return EXIT_OK
+
+
 def cmd_analyze(args) -> int:
     video, out_dir = resolve_target(args)
     params = _thresholds(args) if args.until == "frames" else None
+    language = args.subtitle_language
+    tools = None
+    if args.write_back:
+        if args.until != "frames" or (args.transcript and (not language or args.no_subtitles)):
+            raise CliError(EXIT_INPUT, "write-back-options",
+                           "写回需要分析到 frames；传入 --transcript 时须指定 --subtitle-language，且不能忽略字幕")
+        tools = writeback.tools_for(video)
+    if language and (not tools or args.no_subtitles or len(language) != 3
+                     or not language.isascii() or not language.isalpha() or language == "und"):
+        raise CliError(EXIT_INPUT, "write-back-language",
+                       "--subtitle-language 仅用于写回，请指定三字母语言码，如 zho 或 eng")
     stages = [run_split(video, out_dir)]
     if args.until == "split":
         emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
               "next": next_step(video, out_dir)})
         return EXIT_OK
 
+    track = (writeback.choose_track(stages[0]["subtitles"], language, adding=args.transcript is not None)
+             if language else None)
     stages.append(run_subtitles(video, out_dir, transcript=args.transcript,
-                                 no_subtitles=args.no_subtitles))
+                                 no_subtitles=args.no_subtitles, embedded_track=track))
     if args.until == "subtitles":
         emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
               "next": next_step(video, out_dir)})
         return EXIT_OK
 
+    transcript = None
+    if tools and args.transcript and track is None:
+        source = stages[-1]["subtitle_source"]
+        if source["kind"] != "explicit":
+            raise CliError(EXIT_INPUT, "write-back-transcript", "指定字幕无法读取；没有修改视频")
+        transcript = subtitles.read_selected(source)
     stages.append(run_frames(video, out_dir, params))
+    if tools:
+        stages.append(_write_analysis(video, out_dir, tools, transcript, language, track))
     emit({"ok": True, "out_dir": str(out_dir), "stages": stages,
           "context": str(out_dir / "context.md"), "next": next_step(video, out_dir)})
     return EXIT_OK
+
+
+def _write_analysis(video: Path, out_dir: Path, tools: tuple[str, str], transcript: dict | None,
+                    language: str | None, reused_track: int | None) -> dict:
+    state = manifest.load_state(out_dir)
+    manifest.check_source(state, video)
+    metadata = manifest.load_metadata(out_dir)
+    result = writeback.rewrite(video, tools, metadata["screens"], transcript, language)
+    track_map = result.pop("track_map", {})
+    result = {"stage": "write-back", **result}
+    if result["status"] == "written":
+        state["source"]["size"] = video.stat().st_size
+        tracks = split_mod.extract_subtitles(video, out_dir)
+        state["stages"]["split"]["outputs"]["subtitles"] = tracks
+        selected = result["subtitle_track"]
+        if selected is None:
+            source = state["stages"]["subtitles"]["outputs"]["subtitle_source"]
+            selected = track_map[source["track"]] if source["kind"] == "embedded" else None
+        if selected is not None:
+            embedded = _read_embedded([track for track in tracks if track["track"] == selected],
+                                      metadata["source"]["duration"], [])
+            if embedded is None:
+                raise CliError(EXIT_INPUT, "write-back-state", "字幕已写回，但刷新分析目录失败；请在新分析目录重新读取")
+            new_source = embedded["source"]
+            state["source"]["subtitle"] = None
+            manifest.mark_done(state, "subtitles", {"subtitle_source": new_source})
+            metadata["subtitle_source"] = new_source
+            manifest.save_metadata(out_dir, metadata)
+        manifest.save_state(out_dir, state)
+        result.update(_refresh_report(out_dir))
+    result["reused_subtitle_track"] = track_map.get(reused_track, reused_track)
+    return result
 
 
 def cmd_report(args) -> int:
@@ -581,11 +663,10 @@ def cmd_clean(args) -> int:
         # 仅报告时也返回统一的 next 结构。清理不是分析阶段，next 仍描述该视频接下来需要完成的分析操作。
         emit({"ok": True, "out_dir": str(out_dir), "stage": "clean",
               **clean_mod.survey(out_dir),
-              "hint": "如需删除，请通过 --level 选择范围（各级累加）。"
-                      "任何级别都不会删除已有用户文档、report.html、字幕或 read/",
+              "hint": "如需删除，请指定 --level cache。原图、已有用户文档、report.html 和字幕均保留。",
               "next": next_step(video, out_dir)})
         return EXIT_OK
-    r = clean_mod.clean(out_dir, args.level)
+    r = clean_mod.clean(out_dir, args.level, source=video)
     log(f"[clean] 已释放 {r['freed_mb']}MB（{len(r['removed'])} 个路径）")
     emit({"ok": True, "out_dir": str(out_dir), "stage": "clean", **r,
           "next": next_step(video, out_dir)})
@@ -652,7 +733,7 @@ def _add_video(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("video", type=Path,
                     help="源视频文件，或已分析的 <video>.analysis 目录")
     sp.add_argument("--out", type=Path, default=None,
-                    help="输出目录（默认：<video>.analysis/）。"
+                    help="输出目录（默认：<视频名>.analysis/，冲突时保留视频扩展名）。"
                          "指定分析目录时不能同时使用此参数")
 
 
@@ -698,6 +779,8 @@ def _rectangle(value: str):
 
 
 def _add_thresholds(sp: argparse.ArgumentParser) -> None:
+    sp.add_argument("--mask", type=Path, metavar="图片",
+                    help="全帧灰度权重图：黑色忽略，白色全权参与；与矩形选项互斥")
     sp.add_argument("--roi", type=_rectangle, action="append", default=[], metavar="x1,y1,x2,y2",
                     help="一个归一化关注矩形；未指定时从全画面开始")
     sp.add_argument("--exclude", type=_rectangle, action="append", default=[], metavar="x1,y1,x2,y2",
@@ -713,7 +796,7 @@ def _add_thresholds(sp: argparse.ArgumentParser) -> None:
     # 阅读副本尺寸是整数，不是信号判定阈值；不能放入 THRESHOLDS 以免按浮点数解析或混淆语义。
     sp.add_argument("--read-long-edge", dest="read_long_edge", type=int,
                     default=None, metavar="像素",
-                    help=f"context.md 引用的阅读副本长边"
+                    help=f"供 Agent 阅读的缩略图长边"
                          f"（无预设时默认 {budget.READ_LONG_EDGE}）。原始分辨率保留在 frames/"
                          f" 中")
     sp.add_argument("--sharpness-threshold", type=_nonnegative_finite, default=None,
@@ -735,13 +818,16 @@ def _thresholds(args) -> dict:
     out["dedup_threshold"] = args.dedup_threshold
     out["dedup_window"] = args.dedup_window
     params = presets.resolve(args.video_type, out)
-    if args.roi or args.exclude:
+    if args.mask is not None or args.roi or args.exclude:
         try:
             if len(args.roi) > 1:
                 raise ValueError("--roi 只能指定一次")
-            view = DetectionView(*args.roi, exclude=tuple(args.exclude))
+            if args.mask is not None and (args.roi or args.exclude):
+                raise ValueError("--mask 不能和 --roi 或 --exclude 一起使用")
+            view = (DetectionView(raster=RasterMask.read(args.mask)) if args.mask is not None
+                    else DetectionView(*args.roi, exclude=tuple(args.exclude)))
             frames_mod.view_event_sources(view, params.get("event_sources", frames_mod.DEFAULT_EVENT_SOURCES))
-        except ValueError as exc:
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
             raise CliError(EXIT_INPUT, "invalid-detection-view", str(exc)) from exc
         params["view"] = view
     return params
@@ -758,6 +844,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_video(sp)
     _add_subtitle_options(sp)
     _add_thresholds(sp)
+    sp.add_argument("--write-back", action="store_true", help="验证后将分析分段与指定新字幕写回源 MP4/MKV")
+    sp.add_argument("--subtitle-language", type=str.lower, metavar="LANG",
+                    help="写回字幕的三字母语言码，如 zho、eng；优先复用同语言内嵌字幕")
     sp.add_argument("--until", choices=["split", "subtitles", "frames"], default="frames",
                     help="执行到此阶段为止（默认：frames，生成 context.md 和 report.html）")
     sp.set_defaults(func=cmd_analyze)
@@ -785,6 +874,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--reason", required=True, help="提取原因（必须记录来源依据）")
     sp.set_defaults(func=cmd_frame)
 
+    sp = sub.add_parser("thumbnail", help="从已有原图读取或重建单张缩略图")
+    _add_video(sp)
+    sp.add_argument("image", type=Path, help="context.md 引用的 frames/<文件名>.jpg")
+    sp.set_defaults(func=cmd_thumbnail)
+
     sp = sub.add_parser("report", help="从已有解析材料生成 HTML，无需重新解析")
     _add_video(sp)
     sp.add_argument("-o", "--output", type=Path, help="另存为 HTML，默认刷新 run 内的 report.html")
@@ -810,7 +904,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("clean", help="清理可重新生成的产物（默认仅报告）")
     _add_video(sp)
     sp.add_argument("--level", choices=list(clean_mod.LEVELS), default=None,
-                    help="删除范围（各级累加）；省略时仅报告内容和大小")
+                    help="指定 cache 才删除缓存；省略时仅报告内容和大小")
     sp.set_defaults(func=cmd_clean)
 
     sp = sub.add_parser("status", help="各阶段状态及下一步操作")

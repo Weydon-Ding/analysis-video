@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from analysis_video import STATE_SCHEMA, cli, manifest
 from analysis_video.errors import EXIT_INPUT, CliError
 
@@ -15,7 +16,7 @@ def test_relative_paths_are_pinned_to_absolute(tmp_path, monkeypatch):
     out = manifest.resolve_out(manifest.check_video(Path("lecture.mkv")), None)
 
     assert out.is_absolute(), "cwd 不能成为隐藏基准，否则无法续跑"
-    assert out.name == "lecture.mkv.analysis"
+    assert out.name == "lecture.analysis"
 
 
 def test_symlinked_source_keeps_its_analysis_beside_the_link(tmp_path):
@@ -28,7 +29,7 @@ def test_symlinked_source_keeps_its_analysis_beside_the_link(tmp_path):
     video = manifest.check_video(link / "lecture.mkv")
     out = manifest.resolve_out(video, None)
 
-    assert out == link / "lecture.mkv.analysis"
+    assert out == link / "lecture.analysis"
     assert not str(out).startswith(str(real)), "不能将链接替换成实际文件路径"
 
 
@@ -76,6 +77,35 @@ def test_an_analysis_directory_resolves_to_the_same_pair_as_its_video(tmp_path):
     assert manifest.resolve_target(video) == (video, out_dir)
 
 
+def test_same_stem_falls_back_only_when_the_short_directory_is_taken(tmp_path):
+    first = tmp_path / "lesson.v2.mp4"
+    second = tmp_path / "lesson.v2.mkv"
+    first.touch()
+    second.touch()
+    short = tmp_path / "lesson.v2.analysis"
+    fallback = tmp_path / "lesson.v2.mkv.analysis"
+    assert manifest.resolve_out(first, None) == short
+    manifest.save_state(short, {"source": {"path": str(first.resolve())}})
+    assert manifest.resolve_out(first, None) == short
+    assert manifest.resolve_out(second, None) == fallback
+    manifest.save_state(fallback, {"source": {"path": str(second.resolve())}})
+    short.rename(tmp_path / "previous.analysis")
+    assert manifest.resolve_out(second, None) == fallback
+
+
+def test_both_default_names_taken_requires_explicit_out(tmp_path, capsys):
+    video = tmp_path / "unused.mkv"
+    video.touch()
+    (tmp_path / "unused.analysis").mkdir()
+    (tmp_path / "unused.mkv.analysis").touch()
+
+    assert cli.main(["status", str(video)]) == EXIT_INPUT
+    assert json.loads(capsys.readouterr().out)["error"]["kind"] == "analysis-dir-conflict"
+    custom = tmp_path / "custom"
+    assert cli.main(["status", str(video), "--out", str(custom)]) == 0
+    assert "--out" in json.loads(capsys.readouterr().out)["next"]["command"]
+
+
 def test_a_directory_without_state_is_not_an_analysis(tmp_path):
     plain = tmp_path / "videos"
     plain.mkdir()
@@ -96,6 +126,33 @@ def test_a_directory_whose_source_is_gone_says_so(tmp_path):
 
     assert e.value.kind == "source-missing"
     assert str(video) in str(e.value)
+
+
+def test_thumbnail_rebuilds_only_the_selected_image_even_without_the_video(tmp_path, capsys):
+    video, out_dir = _analyzed(tmp_path)
+    video.unlink()
+    context = out_dir / "context.md"
+    context.write_text("![截图](frames/a.jpg)", encoding="utf-8")
+    metadata = out_dir / "metadata.json"
+    metadata.write_text(json.dumps({"images": {"long_edge": 128}}), encoding="utf-8")
+    source = out_dir / "frames/a.jpg"
+    source.parent.mkdir()
+    Image.new("RGB", (320, 180)).save(source)
+    Image.new("RGB", (320, 180)).save(source.with_name("b.jpg"))
+    before = {path: path.read_bytes() for path in (context, metadata, source, out_dir / "state.json")}
+    command = ["thumbnail", str(out_dir), "frames/a.jpg"]
+    assert cli.main(command) == 0
+    result = json.loads(capsys.readouterr().out)
+    target = Path(result["image"])
+    assert target == out_dir / "cache/read/a.jpg" and not result["reused"]
+    with Image.open(target) as image:
+        assert image.size == (128, 72)
+    assert sorted(target.parent.iterdir()) == [target]
+    assert cli.main(command) == 0
+    assert json.loads(capsys.readouterr().out)["reused"]
+    assert all(path.read_bytes() == original for path, original in before.items())
+    assert cli.main([*command[:-1], "frames/../a.jpg"]) == EXIT_INPUT
+    assert json.loads(capsys.readouterr().out)["error"]["kind"] == "invalid-frame-image"
 
 
 def test_a_directory_and_out_together_is_refused(tmp_path):

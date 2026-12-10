@@ -41,6 +41,6 @@ uv run python examples/make_context_figure.py        # 生成 docs/media/context
 
 ## 哪些产物提交到仓库
 
-`docs/media/` 的演示 MP4、SRT 和 PNG 是公开、可复现的示例资源，可以提交。分析目录 `docs/media/demo-pipeline.mp4.analysis/` 已由 .gitignore 中的 `*.analysis/` 排除，无需提交可重新生成的中间产物。
+`docs/media/` 的演示 MP4、SRT 和 PNG 是公开、可复现的示例资源，可以提交。分析目录 `docs/media/demo-pipeline.analysis/` 已由 .gitignore 中的 `*.analysis/` 排除，无需提交可重新生成的中间产物。
 
 这仅适用于仓库自带的合成演示素材，不表示应提交用户视频、私人字幕或批量分析输出。

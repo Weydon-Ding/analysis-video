@@ -12,7 +12,7 @@ import tempfile
 
 from PIL import Image
 
-from . import budget, manifest, report_chapters, report_curves, report_media, report_review, report_subtitles, report_translations
+from . import manifest, report_chapters, report_curves, report_media, report_review, report_subtitles, report_translations
 from .detect.view import MASK_NAME
 
 
@@ -52,7 +52,7 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
             if record.get("status") == "rejected":
                 record["image_note"] = "原图已清理"
                 continue
-            image_path = (unit / budget.READ_DIRNAME / Path(relative).name).resolve()
+            image_path = (unit / "read" / Path(relative).name).resolve()
             if not image_path.is_relative_to(unit):
                 raise ValueError(f"图片超出分析目录：{relative}")
             record["image_note"] = "阅读副本"

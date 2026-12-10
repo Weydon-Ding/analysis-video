@@ -145,7 +145,7 @@ def test_optional_sharpness_preserves_evidence(stub_pipeline, monkeypatch, tmp_p
     rejected = [c for c in records if c["status"] == "rejected"]
     assert len(rejected) == (1 if threshold else 0)
     assert result["images"]["count"] == 3 - len(rejected)
-    assert len(list((out / "read").glob("*.jpg"))) == 3 - len(rejected)
+    assert len(list((out / "cache/read").glob("*.jpg"))) == 3 - len(rejected)
     for c in rejected:
         assert c["reject_reason"] == "sharpness(<100.0)"
         assert (out / c["image"]).is_file()
@@ -166,7 +166,7 @@ def test_optional_sliding_dedup_preserves_rejected_frames(stub_pipeline, tmp_pat
     assert all(c["duplicate_distance"] == 0 for c in rejected)
     assert all(c["reject_reason"] == "duplicate(<=8%)" for c in rejected)
     assert all((out / c["image"]).is_file() for c in rejected)
-    assert len(list((out / "read").glob("*.jpg"))) == 1
+    assert len(list((out / "cache/read").glob("*.jpg"))) == 1
 
 
 @pytest.mark.parametrize("command", ["frames", "analyze"])
@@ -207,16 +207,16 @@ def test_read_copies_are_made_and_counted(stub_pipeline, tmp_path):
     r = frames_mod.build_frames(tmp_path / "v.mkv", out)
     accepted = [c for c in r["records"] if c["status"] == "accepted"]
 
-    assert sorted(p.name for p in (out / "read").iterdir()) == \
+    assert sorted(p.name for p in (out / "cache/read").iterdir()) == \
         sorted(Path(c["image"]).name for c in accepted)
     # 副本确实缩小：960×540 经长边 768 缩为 768×432。
-    assert Image.open(next((out / "read").iterdir())).size == (768, 432)
+    assert Image.open(next((out / "cache/read").iterdir())).size == (768, 432)
     assert Image.open(out / accepted[0]["image"]).size == (960, 540), \
         "frames/ 中应保留原分辨率图片"
 
     images = r["images"]
     assert images["count"] == len(accepted) == 3
-    assert images["long_edge"] == 768 and images["read_dir"] == "read"
+    assert images["long_edge"] == 768 and images["read_dir"] == "cache/read"
     assert images["tokens"] == 442 * len(accepted), "一张 768×432 图片为 442 token"
     assert images["rule"], "须同时提供规则名，便于使用其他模型的调用方忽略此估算"
 
@@ -343,14 +343,14 @@ def test_preset_reaches_output_and_does_not_leak(stub_pipeline, tmp_path):
     assert saved["video_type"] == "screen_recording"
     assert saved["read_long_edge"] == 1280
     assert saved["sharpness_threshold"] is None
-    assert Image.open(next((unit / "read").glob("*.jpg"))).size == (960, 540)
+    assert Image.open(next((unit / "cache/read").glob("*.jpg"))).size == (960, 540)
     assert params["video_type"] == "screen_recording", "多 run 不能消费掉预设参数"
     defaults = cli._thresholds(parser.parse_args(["frames", str(video)]))
     cli.run_frames(video, out, defaults)
     saved = json.loads((unit / "frames.json").read_text(encoding="utf-8"))["params"]
     assert "video_type" not in saved
     assert saved["read_long_edge"] == 768
-    assert Image.open(next((unit / "read").glob("*.jpg"))).size == (768, 432)
+    assert Image.open(next((unit / "cache/read").glob("*.jpg"))).size == (768, 432)
 
 
 def test_unknown_video_type_is_input_error():

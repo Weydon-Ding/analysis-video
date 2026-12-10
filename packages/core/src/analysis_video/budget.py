@@ -6,12 +6,25 @@
 
 不由核心程序给图片划重要性等级：context.md 已提供停留时间，多数画面也只有一张图。额外评级会成为与变化检测竞争的第二套提取标准，重现已废弃 points.json 的问题。选择打开哪些图片由读取方决定。"""
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from PIL import Image
+
+from . import cache
+from .errors import CliError, EXIT_INPUT
 
 # 阅读副本的长边；修改后需重新执行 frames 生成副本。
 READ_LONG_EDGE = 768
 
 # 阅读副本位于分析单元内，与 frames/ 原图同名，便于配对。
-READ_DIRNAME = "read"
+READ_DIRNAME = "cache/read"
+
+
+def read_directory(out_dir: Path) -> Path:
+    path = cache.directory(out_dir) / "read"
+    if path.is_symlink() or path.resolve() != out_dir.resolve() / READ_DIRNAME:
+        raise CliError(EXIT_INPUT, "unsafe-output-directory", f"不是分析目录内的普通目录：{path}")
+    return path
 
 # 同时输出 token 计算规则的名称，让使用其他模型的调用方能识别并忽略不适用的估计。仅在长边超过 1568px 时缩小，不能将较小副本放大到 1568px 再计算；否则 78 张图会从 34476 错算为 143754 token，诱使 Agent 不必要地提高检测阈值。
 TOKEN_RULE = "长边超过 1568px 时先缩小至 1568px，再按（宽*高）/750 计算"
@@ -60,3 +73,34 @@ def cost(images: dict) -> dict:
 def read_path(image: str, read_dir: str = READ_DIRNAME) -> str:
     """将原帧路径映射为同名阅读副本路径。使用“同文件名、不同目录”的规则，避免在元数据中重复保存两个路径后发生漂移。"""
     return f"{read_dir}/{Path(image).name}"
+
+
+def thumbnail(out_dir: Path, image: Path, long_edge: int) -> tuple[Path, tuple[int, int], bool]:
+    source = (out_dir / image).resolve()
+    if (len(image.parts) != 2 or image.parts[0] != "frames" or image.suffix != ".jpg"
+            or source != out_dir.resolve() / image or not source.is_file()):
+        raise CliError(EXIT_INPUT, "invalid-frame-image", "请提供 context.md 中的 frames/<文件名>.jpg")
+    directory = read_directory(out_dir)
+    target = directory / image.name
+    if target.is_symlink() or target.resolve() != directory.resolve() / image.name:
+        raise CliError(EXIT_INPUT, "unsafe-output-directory", f"不是缓存目录内的普通文件：{target}")
+    with Image.open(source) as original:
+        size = reduced_size(*original.size, long_edge)
+        if target.is_file() and target.stat().st_mtime_ns >= source.stat().st_mtime_ns:
+            try:
+                with Image.open(target) as cached:
+                    if cached.size == size:
+                        cached.verify()
+                        return target, size, True
+            except (OSError, SyntaxError):
+                pass
+        directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=directory, delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            original.convert("RGB").resize(size, Image.Resampling.LANCZOS).save(
+                temporary, format="JPEG", quality=90)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return target, size, False

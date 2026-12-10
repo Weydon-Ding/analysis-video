@@ -97,8 +97,7 @@ def test_context_keeps_screens_whose_images_all_dropped():
     doc = context.render(metadata, "v.mkv")
     assert doc.count("## ") == 3, "无图片的画面也须保留"
     assert "\ub458\uc9f8 \ud654\uba74 \uc124\uba85" in doc and "\uc14b\uc9f8 \ud654\uba74 \uc124\uba85" in doc, "对白不能丢失"
-    # 图片只属于自己的画面；引用 read/ 下与原图同名的副本，不借用其他画面图片。
-    assert doc.count("(read/a.jpg)") == 1
+    assert doc.count("(frames/a.jpg)") == 1
     assert doc.count("（无图片") == 2
     # 过暗而无可用图片的画面只保留对白。
     assert "无图片" in doc
@@ -124,10 +123,9 @@ def test_context_groups_images_by_screen():
     assert doc.count("![视频截图 ") == 3, "全部图片都应列出"
     assert doc.count("\uccab \ud654\uba74") == 1, "同一句对白不能出现两次"
     assert "（静音）" in doc, "无对白画面也须保留"
-    assert "read/b.jpg" in doc
+    assert "frames/b.jpg" in doc
 
-    # 引用只能指向读取副本，避免误读成本更高的原图。
-    assert doc.count("秒](read/") == 3 and "](frames/" not in doc
+    assert doc.count("秒](frames/") == 3 and "](cache/" not in doc
     # 成本段必须列出数量与 token；三张 768×432 图片为 442×3 token。
     assert "768px" in doc and "1,326" in doc, "须同时提供图片数和 token 数"
     # 不包含诊断数据。

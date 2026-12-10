@@ -6,7 +6,8 @@
 
 ```text
 analysis-video analyze <video> [--out DIR]
-    [--transcript PATH] [--no-subtitles]
+    [--mask IMAGE]
+    [--transcript PATH] [--no-subtitles] [--write-back] [--subtitle-language LANG]
     [--roi x1,y1,x2,y2] [--exclude x1,y1,x2,y2 ...]
     [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
@@ -19,13 +20,17 @@ analysis-video analyze <video> [--out DIR]
 
 已有对白会复用。此命令没有 `--force`；需重新读取字幕时，先执行 `subtitles --force`，再运行 `analyze`。字幕缓存规则见 `subtitles`。
 
+`--write-back` 在本次全片分析结束时把分段写入源 MP4/MKV 的 `videolab.segments` 元数据，不改已有章节。传入已校对的 `--transcript PATH --subtitle-language LANG` 时，只在缺对应语言时新增可切换字幕；语言使用三字母代码，如 `zho` 或 `eng`。已有对应语言的非强制字幕会复用，不重复添加；未标记语言的非强制字幕会阻止可能重复的写入。工具不自行转录、不删除调用方提供的字幕文件；新转录可放在工作区缓存，验证后由调用方清理。
+
+写回 MP4 需要 `ffmpeg` 和 `ffprobe`；写回 MKV 需要 MKVToolNix 的 `mkvmerge`、`mkvextract`、`mkvpropedit` 以及 `ffprobe`。两者都以同目录临时文件写入，核对原有轨道、章节和写回内容后替换源文件。未指定 `--write-back` 不修改视频。
+
 ### split — 分离视频资源与字幕
 
 ```text
 analysis-video split <video> [--out DIR]
 ```
 
-将视频流无重编码复制到 `video.mkv`，可用文字字幕轨提取到 `subs/track<n>.srt`。不提取音频文件，不执行语音识别。
+将视频流无重编码复制到 `cache/video.mkv`，可用文字字幕轨提取到 `subs/track<n>.srt`。不提取音频文件，不执行语音识别。
 
 返回 `has_audio` 表示原视频是否有音轨，不代表是否写了音频文件。`subtitles` 列出发现的字幕轨；跳过的图像字幕、强制字幕轨保留 `skipped` 原因。
 
@@ -42,6 +47,7 @@ analysis-video subtitles <video> [--out DIR] [--transcript PATH]
 
 ```text
 analysis-video frames <video> [--out DIR]
+    [--mask IMAGE]
     [--roi x1,y1,x2,y2] [--exclude x1,y1,x2,y2 ...]
     [--anchor-threshold F] [--rate-threshold F] [--cut-area-threshold F]
     [--read-long-edge PIXELS] [--sharpness-threshold F]
@@ -62,6 +68,14 @@ analysis-video frame <video> [--out DIR] --at SECONDS --reason TEXT
 
 相同 `at` 与 `reason` 重复调用会复用已有截图，返回 `skipped: true`。图片为原分辨率，保存在 `requested/`，同步写入 metadata 并刷新 HTML。返回亮度 `yavg`，低于 5 时附警告，黑暗或空白截图本身不算错误。
 
+### thumbnail — 读取或重建缩略图
+
+```text
+analysis-video thumbnail <video> frames/<文件名>.jpg [--out DIR]
+```
+
+传入 `context.md` 中的相对原图路径。返回缩略图的绝对路径 `image`、尺寸、估算 token 及是否复用。缺失时按本次分析的阅读尺寸从原图生成，不解码视频，不修改报告或分析状态。
+
 ### report — 生成用户 HTML 查看页
 
 ```text
@@ -79,7 +93,7 @@ analysis-video report <video> [--out DIR]
 
 播放器滚出视口后自动固定在右下角；返回按钮滚回原位置，关闭按钮暂停并收起小窗。
 
-截图默认内嵌，视频默认引用原文件；分享独立文件时可内嵌视频，但文件会显著增大。原图清理后优先使用 `read/` 副本，缺失的淘汰原图只保留记录与原因。自动生成失败会保留解析材料并返回 `report_error`，按 `next` 重试即可。
+截图默认内嵌，视频默认引用原文件；分享独立文件时可内嵌视频，但文件会显著增大。旧版已清理原图的目录仍可使用根目录的 `read/` 副本。自动生成失败会保留解析材料并返回 `report_error`，按 `next` 重试即可。
 
 ### review — 保存 Agent 分析
 
@@ -97,10 +111,10 @@ analysis-video review <video> [--out DIR] [--write -]
 ### clean — 清理可重建内容
 
 ```text
-analysis-video clean <video> [--out DIR] [--level cache|images]
+analysis-video clean <video> [--out DIR] [--level cache]
 ```
 
-不传 `--level` 只预览空间占用，不删除。`cache` 删除 `video.mkv`；`images` 在此基础上删除`frames/` 原图。转录、review、阅读副本、补帧、HTML 和小型记录保留。先查看预览，按用户意图选择清理级别。详细保留范围见 `outputs`。
+不传 `--level` 只预览空间占用，不删除。`cache` 删除 `cache/` 和旧版留在根目录的视频流与检测缓存；不再支持 `--level images`。原图、旧版根目录的 `read/`、字幕、review、补帧、HTML、蒙版和小型记录保留。
 
 ### status — 查询进度
 
@@ -155,4 +169,4 @@ analysis-video <command> --help
 
 所有接收 `<video>` 的命令均接受源视频或已有分析目录。分析目录须有 `state.json`，原视频仍须存在；否则分别返回 `not-analyzed` 或 `source-missing`。
 
-`--out` 默认是原视频旁的 `<video>.analysis/`。使用自定义目录后，每次调用沿用该目录。直接传分析目录时不能再传 `--out`，否则返回 `target-conflict`。结果中的目录路径为绝对路径，图像条目通常相对分析目录。
+默认使用原视频旁的 `<视频名>.analysis/`，不含视频扩展名；短目录名已被占用时使用 `<视频名>.<扩展名>.analysis/`。已有同源的分析目录会继续复用。两个名称都被占用时请指定 `--out`。使用自定义目录后，每次调用沿用该目录；直接传分析目录时不必再传 `--out`。结果中的目录路径为绝对路径，图像条目通常相对分析目录。
