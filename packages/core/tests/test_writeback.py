@@ -57,6 +57,16 @@ def test_analyze_embeds_transcript_and_segments_without_replacing_existing_track
     assert video.read_bytes() == before
 
 
+def test_analyze_writes_segments_by_default_without_creating_subtitle_track(media, capsys):
+    video, _, (_, ffprobe) = media
+    assert cli.main(["analyze", str(video)]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["stages"][-1]["status"] == "written"
+    probe = writeback._probe(ffprobe, video)
+    assert [s["tags"]["language"] for s in probe["streams"] if s["codec_type"] == "subtitle"] == ["fra"]
+    assert writeback.read_segments(video)["segments"]
+
+
 def test_failed_verification_keeps_source_byte_identical(media, monkeypatch):
     video, transcript, tools = media
     before = video.read_bytes()

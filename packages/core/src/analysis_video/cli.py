@@ -844,7 +844,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_video(sp)
     _add_subtitle_options(sp)
     _add_thresholds(sp)
-    sp.add_argument("--write-back", action="store_true", help="验证后将分析分段与指定新字幕写回源 MP4/MKV")
+    sp.add_argument("--write-back", dest="write_back", action="store_true", default=True,
+                    help="默认开启：验证后将分析分段写回源 MP4/MKV")
+    sp.add_argument("--no-write-back", dest="write_back", action="store_false",
+                    help="只生成分析材料，不修改源视频")
     sp.add_argument("--subtitle-language", type=str.lower, metavar="LANG",
                     help="写回字幕的三字母语言码，如 zho、eng；优先复用同语言内嵌字幕")
     sp.add_argument("--until", choices=["split", "subtitles", "frames"], default="frames",

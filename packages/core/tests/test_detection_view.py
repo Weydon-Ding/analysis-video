@@ -76,7 +76,8 @@ def test_cli_preview_cache_and_original_frames(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(frames, "_cached_adaptive", lambda *args: adaptive_calls.append(args) or [])
 
     def run(command, *options, expected=0):
-        assert cli.main([command, str(video), "--out", str(analysis), *options]) == expected
+        flags = ("--no-write-back",) if command == "analyze" else ()
+        assert cli.main([command, str(video), "--out", str(analysis), *flags, *options]) == expected
         return json.loads(capsys.readouterr().out)
 
     hole = "0.5,0,1,1"
@@ -174,7 +175,8 @@ def test_file_mask_cli_cache_and_snapshot(tmp_path, monkeypatch, capsys):
         return original(*args, **kwargs)
 
     def run(command, *options, expected=0):
-        assert cli.main([command, str(video), "--out", str(analysis), *map(str, options)]) == expected
+        flags = ("--no-write-back",) if command == "analyze" else ()
+        assert cli.main([command, str(video), "--out", str(analysis), *flags, *map(str, options)]) == expected
         return json.loads(capsys.readouterr().out)
 
     monkeypatch.setattr(signals, "measure", measure)

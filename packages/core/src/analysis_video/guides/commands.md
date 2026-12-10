@@ -7,7 +7,7 @@
 ```text
 analysis-video analyze <video> [--out DIR]
     [--mask IMAGE]
-    [--transcript PATH] [--no-subtitles] [--write-back] [--subtitle-language LANG]
+    [--transcript PATH] [--no-subtitles] [--write-back|--no-write-back] [--subtitle-language LANG]
     [--roi x1,y1,x2,y2] [--exclude x1,y1,x2,y2 ...]
     [--anchor-threshold F] [--rate-threshold F]
     [--cut-area-threshold F] [--read-long-edge PIXELS]
@@ -20,9 +20,9 @@ analysis-video analyze <video> [--out DIR]
 
 已有对白会复用。此命令没有 `--force`；需重新读取字幕时，先执行 `subtitles --force`，再运行 `analyze`。字幕缓存规则见 `subtitles`。
 
-`--write-back` 在本次全片分析结束时把分段写入源 MP4/MKV 的 `videolab.segments` 元数据，不改已有章节。传入已校对的 `--transcript PATH --subtitle-language LANG` 时，只在缺对应语言时新增可切换字幕；语言使用三字母代码，如 `zho` 或 `eng`。已有对应语言的非强制字幕会复用，不重复添加；未标记语言的非强制字幕会阻止可能重复的写入。工具不自行转录、不删除调用方提供的字幕文件；新转录可放在工作区缓存，验证后由调用方清理。
+默认在本次全片分析结束时把分段写入源 MP4/MKV 的 `videolab.segments` 元数据，不改已有章节。`--no-write-back` 可明确关闭写回。传入已校对的 `--transcript PATH --subtitle-language LANG` 时，只在缺对应语言时新增可切换字幕；没有 `--transcript` 时不新增字幕轨。语言使用三字母代码，如 `zho` 或 `eng`。已有对应语言的非强制字幕会复用，不重复添加；未标记语言的非强制字幕会阻止可能重复的写入。工具不自行转录、不删除调用方提供的字幕文件；新转录可放在工作区缓存，验证后由调用方清理。
 
-写回 MP4 需要 `ffmpeg` 和 `ffprobe`；写回 MKV 需要 MKVToolNix 的 `mkvmerge`、`mkvextract`、`mkvpropedit` 以及 `ffprobe`。两者都以同目录临时文件写入，核对原有轨道、章节和写回内容后替换源文件。未指定 `--write-back` 不修改视频。
+写回 MP4 需要 `ffmpeg` 和 `ffprobe`；写回 MKV 需要 MKVToolNix 的 `mkvmerge`、`mkvextract`、`mkvpropedit` 以及 `ffprobe`。两者都以同目录临时文件写入，核对原有轨道、章节和写回内容后替换源文件。使用 `--no-write-back` 时不修改视频。
 
 ### split — 分离视频资源与字幕
 
