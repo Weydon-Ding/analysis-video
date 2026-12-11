@@ -16,7 +16,7 @@ analysis-video analyze <video> [--out DIR]
     [--until split|subtitles|frames]
 ```
 
-`--until` 决定停止阶段：`split` 生成视频资源与字幕轨；`subtitles` 读取字幕；默认 `frames` 生成画面材料和 HTML。随后按 `next` 读取材料、保存 review。
+`--until` 决定停止阶段：`split` 生成视频资源与字幕轨；`subtitles` 读取字幕；默认 `frames` 生成画面材料和 HTML。需要外部转录时先停在 split，字幕就绪后才生成完整画面材料，调度顺序见 `workflow`。随后按 `next` 读取材料、保存 review。
 
 已有对白会复用。此命令没有 `--force`；需重新读取字幕时，先执行 `subtitles --force`，再运行 `analyze`。字幕缓存规则见 `subtitles`。
 
@@ -122,7 +122,7 @@ analysis-video clean <video> [--out DIR] [--level cache]
 analysis-video status <video> [--out DIR]
 ```
 
-不运行解析，返回原文件、阶段完成状态、review 状态，以及当前的 `next`。未开始的视频也可以查询。
+不运行解析，返回原文件、阶段完成状态、review 状态，以及当前的 `next`。未开始的视频也可以查询。缺少阶段时，`next.command` 只推荐最早未完成的 split、subtitles 或 frames，不直接启动整套 analyze；调用方仍需先满足项目的外部转录要求。
 
 ### doctor — 检查运行环境
 

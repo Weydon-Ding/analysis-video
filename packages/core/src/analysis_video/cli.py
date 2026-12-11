@@ -61,12 +61,11 @@ def stage_hint(command: str, video: Path, out_dir: Path) -> str:
 
 
 def next_step(video: Path, out_dir: Path) -> dict:
-    """材料和 HTML 就绪后，沿用读取材料、提交 review、完成的流程。"""
+    """每次只推进一个 AV 阶段，留出调用方准备外部字幕的位置。"""
     state = manifest.load_state(out_dir)
     for stage in ("split", "subtitles", "frames"):
         if not manifest.is_done(state, stage):
-            command = "frames" if stage == "frames" else "analyze"
-            return {"do": "run", "command": stage_command(command, video, out_dir),
+            return {"do": "run", "command": stage_command(stage, video, out_dir),
                     "why": f"'{stage}' 阶段尚未完成"}
 
     ctx = out_dir / "context.md"

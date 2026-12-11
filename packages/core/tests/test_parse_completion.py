@@ -75,7 +75,33 @@ def test_invalidated_stage_requires_parsing_even_if_materials_remain(tmp_path):
     manifest.invalidate_stage(state, "subtitles")
     manifest.save_state(tmp_path, state)
     result = cli.next_step(video, tmp_path)
-    assert result["do"] == "run" and "analyze" in result["command"]
+    assert result["do"] == "run"
+    assert result["command"] == cli.stage_command("subtitles", video, tmp_path)
+
+
+@pytest.mark.parametrize("completed_stages, pending", [
+    ((), "split"),
+    (("split",), "subtitles"),
+    (("split", "subtitles"), "frames"),
+])
+def test_next_advances_only_one_stage_and_preserves_output(tmp_path, capsys, completed_stages, pending):
+    video = tmp_path / "lecture.mp4"
+    video.write_bytes(b"video")
+    out_dir = tmp_path / "task" / "analysis"
+    state = manifest.load_state(out_dir)
+    for stage in completed_stages:
+        manifest.mark_done(state, stage, {})
+    manifest.save_state(out_dir, state)
+    before = (out_dir / "state.json").read_bytes()
+
+    assert cli.main(["status", str(video), "--out", str(out_dir)]) == 0
+    result = json.loads(capsys.readouterr().out)["next"]
+    assert result["do"] == "run"
+    assert result["command"] == cli.stage_command(pending, video, out_dir)
+    assert "--out" in result["command"]
+    assert (out_dir / "state.json").read_bytes() == before
+    assert not (out_dir / "context.md").exists()
+    assert not (out_dir / "report.html").exists()
 
 
 def test_review_workflow_preserves_html_and_stage_state(tmp_path, capsys, monkeypatch):

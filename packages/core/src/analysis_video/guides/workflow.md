@@ -1,6 +1,6 @@
 # analysis-video 使用指南
 
-将本地视频解析为画面、时间和对白对齐的材料。程序负责拆分、转录、取帧和 HTML 导出；Agent 阅读材料、理解内容并通过 `review` 保存分析。
+将本地视频解析为画面、时间和对白对齐的材料。程序负责拆分、读取字幕、取帧和 HTML 导出；Agent 阅读材料、理解内容并通过 `review` 保存分析。
 
 本指南随程序分发，默认值从代码常量填入。使用 `analysis-video agent-guide --topic TOPIC` 按需读取：
 
@@ -23,11 +23,23 @@
 
 首次处理记录原文件的绝对路径和字节大小。默认输出到视频旁的 `<视频名>.analysis/`（不含视频扩展名），命名冲突时保留扩展名，已有同源目录则原地复用。只读位置可通过 `--out` 改到可写目录，后续调用沿用它。
 
-优先遵循项目的环境约定。uv 项目中的调用可写成 `uv run --locked analysis-video ...`；返回的 `next.command` 也使用同一前缀，保留原参数与标准输入。
+优先遵循项目的自动调度入口和环境约定；已有入口负责预检、转录和续作时，由该入口调用 AV。手动使用 AV 时，uv 项目中的调用可写成 `uv run --locked analysis-video ...`；返回的 `next.command` 也使用同一前缀，保留原参数与标准输入。
 
-AV 只读取已有字幕，没有可用字幕也继续分析画面。读取规则见 `subtitles`。
+AV 只读取已有字幕，不启动语音识别。原生命令没有可用字幕时仍能分析画面；需要对白的项目应先按下节准备字幕。读取规则见 `subtitles`。
 
 要让 MP4 在迁移时带上分段与已校对的新字幕，在同一次分析中使用 `analyze --write-back --transcript PATH --subtitle-language LANG`。已有对应语言字幕就复用，不重复写轨；没有新字幕时可以只传 `--write-back` 写回分段。该选项经验证后会替换源 MP4。
+
+## 转录与取帧顺序
+
+先检查已有字幕。可读取的外挂或内嵌文本字幕直接采用，无需探测转录环境或重新识别语音。
+
+缺少字幕、有音轨且任务需要对白时，优先运行项目的自动调度入口。手动调度时，使用同一输入和同一输出目录：
+
+1. 执行 `split`，分离视频资源与内嵌字幕；此步骤不生成完整截图或报告。
+2. 用项目约定的外部工具完成转录。可以在等待转录时完成 split，但字幕就绪前不执行完整 `analyze` 或 `frames`。转录失败或环境不可用时保留 split 结果，停止并报告原因；重试复用原目录。
+3. 执行 `subtitles --transcript PATH` 采用已就绪字幕，再执行一次 `frames`，同时生成对齐对白的图文材料和 HTML。
+
+不要为了等待转录而传 `--no-subtitles`；该选项会记录忽略字幕的选择。无音轨或明确只看画面时可以直接运行 AV。已生成材料后才修正字幕，仍需重新读取字幕并执行 frames，见 `subtitles` 的缓存说明。
 
 ## 工作循环
 
@@ -36,9 +48,9 @@ analysis-video status <video>
 analysis-video analyze <video>
 ```
 
-`analyze` 顺序运行 split → subtitles → frames，自动生成 `context.md`、JSON、截图和 `report.html`。机械处理过程无需 Agent 介入。
+字幕已准备好或任务只需画面时，`analyze` 顺序运行 split → subtitles → frames，自动生成 `context.md`、JSON、截图和 `report.html`。指定字幕需附带 `--transcript PATH`。
 
-每个视频命令返回 `next`，按其指示继续：
+每个视频命令返回 `next`。它只描述 AV 内部阶段，不能代替项目调度，也不代表外部转录已完成。缺少前置阶段时依次推荐 split → subtitles → frames，每条命令只推进一个阶段；执行前先满足项目的字幕要求：
 
 | `next.do` | 操作 |
 | --- | --- |

@@ -31,6 +31,8 @@ uv run --locked analysis-video analyze lecture.mp4
 
 恢复已有项目环境用 `uv sync --locked`。全局安装、临时运行、本地源码和可选依赖见[安装文档](docs/INSTALLATION.md)。有无字幕均可分析；字幕读取规则见[字幕参考](packages/core/src/analysis_video/guides/subtitles.md)。
 
+项目已有自动调度入口时优先使用它。缺少字幕且需要语音转录时，先执行 split，等外部字幕准备好后再读取字幕并执行一次 frames；完整顺序见[使用指南](packages/core/src/analysis_video/guides/workflow.md#转录与取帧顺序)。
+
 仓库内附有 [41 秒演示视频](docs/media/demo-pipeline.mp4)，无音频、附字幕。在源码开发环境中可以运行：
 
 ```sh

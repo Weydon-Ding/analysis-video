@@ -37,7 +37,7 @@ description: >
 
 ## 运行环境
 
-优先遵循项目 AGENTS.md 等约定，使用项目指定的 analysis-video 环境和调用方式；没有约定时沿用现有安装。
+优先遵循项目 AGENTS.md 等约定，使用项目指定的自动调度入口、环境和调用方式；没有约定时沿用现有安装。
 
 下文和 `next.command` 中的 `analysis-video` 是工具入口。执行时套用项目的调用前缀，保留全部参数和标准输入，全程使用同一环境。例如 uv 项目可使用 `uv run --locked analysis-video ...`。
 
@@ -46,19 +46,19 @@ description: >
 ## 每次开始
 
 1. 运行 `analysis-video agent-guide --topic workflow`，读取当前程序的工作流程；按任务需要用 `--topic` 读取 commands（命令）、subtitles（字幕）、frames（取帧）、outputs（产物）或 troubleshooting（诊断）。参数和默认值以当前指南为准。
-2. 运行 `analysis-video status <video>`，查看视频的处理状态和下一步。尚未分析的视频也可查询；根据返回的 `next` 继续。
+2. 项目提供自动调度入口时优先使用它；否则运行 `analysis-video status <video>`，查看视频的处理状态和下一步。尚未分析的视频也可查询。
 
 ## 按 next 循环，直到完成
 
 `context.md` 是分析素材，生成它后还需撰写并保存分析报告。每次返回的 `next` 指示下一步：
 
-- `next.do == "run"`：按项目的调用方式执行 `next.command`，再读取新的 `next`。
+- `next.do == "run"`：先满足项目的转录等前置要求，再按项目的调用方式执行 `next.command`，读取新的 `next`。它只推进一个 AV 阶段，不取代项目调度。
 - `next.do == "read"`：读取 `next.read` 中的文件，撰写让未看过视频的人也能理解的分析，再通过标准输入传给 `next.command`（末尾为 `review --write -`）。
 - `next.do == "done"`：向用户汇报结果。
 
 必须通过 `review` 保存报告。停在 `read` 会导致下次会话找不到分析结果，需要重新读取图片。
 
-选择字幕时，读取 `analysis-video agent-guide --topic subtitles`。没有字幕时继续分析画面，不请求外部转录。
+选择字幕时，读取 `analysis-video agent-guide --topic subtitles`。需要外部转录时，按 workflow 指南先完成 split，等字幕就绪后再完成一次图文对齐；转录仍在进行或失败时不提前运行完整 frames。无音轨或仅看画面的任务可直接使用 AV。
 
 若任务已提供校对后的转录且要求随视频迁移，对 MP4 在同一次 `analyze` 加上 `--write-back --transcript PATH --subtitle-language LANG`。它会复用同语言内嵌字幕，只补缺失的轨道，并把分段写入源文件。原生章节保留，用户提供的字幕文件不会被工具删除。
 
