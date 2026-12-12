@@ -182,6 +182,11 @@ class _FakeRect:
     ('{\\i1}\uae30\uc6b8\uc784{\\i0} \ub4a4', "\uae30\uc6b8\uc784 \ub4a4"),
     (r"{\an8}", ""),                        # 只有覆盖标签时不算对白。
     (r"{\p1}m 0 0 l 100 0{\p0}", ""),       # 矢量绘图坐标不是对白。
+    (r"前文{\p1}m 0 0 l 100 0{\p0}后文", "前文后文"),
+    (r"前文{\p2}m 0 0", "前文"),
+    (r"{\p1}m 0 0{\rDefault}真实对白", "真实对白"),
+    (r"{\pos(10,20)\pbo12}位置设置", "位置设置"),
+    ("坐标示例 m 0 0 l 100 0", "坐标示例 m 0 0 l 100 0"),
     ('\uccab \uc904\\N\ub458\uc9f8 \uc904', "\uccab \uc904\n\ub458\uc9f8 \uc904"),   # 保留句内硬换行。
     (r"a\hb", "a b"),                       # 固定宽度空格。
     # 与旁挂共用标签清理规则，保留不等式和泛型；此处不解码实体，留给转录读取端一次处理。
@@ -191,6 +196,19 @@ def test_rect_text_strips_only_ass_overrides(payload, expected):
     """直接测试 split 保留非覆盖花括号，避免 PyAV 先删掉内容而掩盖规则；str 和 bytes 两种载荷都覆盖。"""
     assert split._rect_text(_FakeRect(payload)) == expected
     assert split._rect_text(_FakeRect(payload.encode("utf-8"))) == expected
+
+
+@pytest.mark.parametrize("as_bytes", [False, True])
+@pytest.mark.parametrize("text, expected", [
+    (r"{\p1}m 0 0 l 100 0{\p0}", ""),
+    (r"前文{\p1}m 0 0 l 100 0{\p0}后文,保留逗号", "前文后文,保留逗号"),
+])
+def test_rect_text_uses_original_ass_before_pyav_discards_drawing_tags(as_bytes, text, expected):
+    rect = _FakeRect("m 0 0 l 100 0")  # PyAV's already-stripped dialogue is lossy.
+    rect.ass = "0,0,Default,,0,0,0,," + text
+    if as_bytes:
+        rect.ass = rect.ass.encode("utf-8")
+    assert split._rect_text(rect) == expected
 
 
 def test_ass_track_drops_markup_but_keeps_dialogue(tmp_path):

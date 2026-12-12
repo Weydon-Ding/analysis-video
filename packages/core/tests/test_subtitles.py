@@ -196,6 +196,18 @@ def test_ssa_extension_is_recognised():
     assert sub.format_of(Path("lecture.zh.ass")) == "ass"
 
 
+@pytest.mark.parametrize("fmt", ["ass", "ssa"])
+def test_sidecar_ass_drawing_is_not_dialogue_and_mixed_text_is_retained(fmt):
+    events = ("[Events]\n"
+              r"Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\p1}m 0 0 l 10 10{\p0}" + "\n"
+              r"Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,前文{\p1}m 0 0{\p0}后文" + "\n"
+              "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,教程代码{return x;}\n")
+    cues, notes = sub.parse(events, fmt)
+    assert notes == []
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [
+        (2., 3., "前文后文"), (3., 4., "教程代码{return x;}")]
+
+
 def test_ass_without_dialogue_reports_a_note():
     cues, notes = sub.parse("[Events]\nFormat: Layer, Start, End, Style, Name\n", "ass")
     assert cues == [] and notes

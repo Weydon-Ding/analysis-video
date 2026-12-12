@@ -63,8 +63,29 @@ _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _INLINE_TS = re.compile(r"<\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3}>")
 # 只删除左花括号后紧跟反斜杠的 ASS 覆盖块，保留教程代码的普通花括号。
 _ASS = re.compile(r"\{\\[^}]*\}")
+# Drawing mode is stateful within an ASS event. Style reset also ends it.
+_ASS_MODE = re.compile(r"\\p\s*(\d+)|\\r[^\\}]*")
 # VTT 说话人标签。
 _VOICE = re.compile(r"<v(?:\.[^\s>]+)*\s+([^>]+)>", re.IGNORECASE)
+
+
+def strip_ass_drawing(s: str) -> str:
+    """Remove only drawing-mode spans, retaining text and overrides for cleanup.
+
+    Call before discarding overrides: without the p tags, coordinates are
+    indistinguishable from a tutorial quoting an ordinary coordinate string.
+    """
+    pieces, drawing, start = [], False, 0
+    for override in _ASS.finditer(s):
+        if not drawing:
+            pieces.append(s[start:override.start()])
+        for mode in _ASS_MODE.finditer(override.group()):
+            drawing = bool(int(mode[1])) if mode[1] is not None else False
+        pieces.append(override.group())
+        start = override.end()
+    if not drawing:
+        pieces.append(s[start:])
+    return "".join(pieces)
 
 
 def clean_text(s: str, *, unescape: bool = True) -> str:
@@ -221,7 +242,7 @@ def _parse_ass(text: str) -> tuple[list[Cue], list[str]]:
         start, end = _ass_time(row.get("start", "")), _ass_time(row.get("end", ""))
         if start is None or end is None or end <= start:
             continue
-        body = clean_text(row.get("text", ""))
+        body = clean_text(strip_ass_drawing(row.get("text", "")))
         if body:
             cues.append(Cue(start, end, body))
     if not cues:

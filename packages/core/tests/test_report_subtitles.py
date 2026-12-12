@@ -62,7 +62,32 @@ def test_fallback_decodes_ass_without_creating_analysis_files(tmp_path):
     root = tmp_path / "analysis"
     tracks, warnings = report.load(root, video)
     assert len(tracks) == 1 and not warnings
+    assert tracks[0]["vtt"].count(" --> ") == 3
+    assert "m 0 0 l" not in tracks[0]["vtt"]
     assert not root.exists()
+
+
+@pytest.mark.parametrize("use_cache", [False, True])
+def test_ass_mixed_drawing_keeps_real_dialogue_in_report_and_transcript(tmp_path, use_cache):
+    video = tmp_path / "mixed.mkv"
+    source = ASS_FIXTURE.replace(r"{\p1}m 0 0 l 100 0 100 100{\p0}",
+                                 r"前文{\p1}m 0 0 l 100 0 100 100{\p0}后文,代码{return x;}")
+    assert source != ASS_FIXTURE
+    _make_video_with_subtitles(video, source, disposition=split.DISP_DEFAULT, suffix=".ass")
+    root = tmp_path / "analysis"
+    if use_cache:
+        entries = split.extract_subtitles(video, root)
+        save_state(root, entries)
+        text = Path(entries[0]["path"]).read_text(encoding="utf-8")
+        assert "前文后文,代码{return x;}" in text and "m 0 0 l" not in text
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    tracks, warnings = report.load(root, video)
+    assert not warnings and len(tracks) == 1
+    assert tracks[0]["vtt"].count(" --> ") == 4
+    assert "前文后文,代码{return x;}" in tracks[0]["vtt"]
+    assert "m 0 0 l" not in tracks[0]["vtt"]
+    assert all(path.read_bytes() == content for path, content in before.items())
+    assert {path for path in tmp_path.rglob("*") if path.is_file()} == set(before)
 
 
 def test_missing_source_multiple_tracks_and_bad_cache_do_not_block_report(tmp_path):

@@ -3,7 +3,6 @@
 只分离视频流和文字字幕，不提取或识别音频。
 
 在 split 枚举所有字幕资源并记录原因，转录阶段统一决定采纳或拒绝，便于事后解释回退。字幕时间只用于对白，不作为视觉检测事件，避免文字选点干扰画面变化标准。"""
-import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -12,7 +11,7 @@ from av.codec.codec import UnknownCodecError
 
 # 字幕标记与实体清理由 stt.subtitles 统一负责，保证内置和旁挂字幕规则一致。依赖单向 split → subtitles，不产生循环。
 from . import cache
-from .subtitles import clean_text
+from .subtitles import clean_text, strip_ass_drawing
 
 # 字幕路径为 out_dir/subs/track{流索引}.srt，使用容器流索引而非枚举序号，与 source.track 一致，便于追溯。
 SUBS_DIRNAME = "subs"
@@ -25,9 +24,6 @@ DISP_HEARING_IMPAIRED = 0x0080
 
 # 无法获知结束时间的字幕使用有限默认长度，不延伸到下一句，以免长静音被计入覆盖率、误采纳不完整字幕。
 FALLBACK_CUE_SECONDS = 2.0
-
-# ASS 矢量绘图模式后是坐标而非对白，应整块丢弃；只删除覆盖标签会把绘图坐标混入转录。
-_ASS_DRAWING = re.compile(r"\{[^}]*\\p[1-9]")
 
 
 class SplitResult(NamedTuple):
@@ -219,14 +215,21 @@ def _close_open_cues(cues: list[dict]) -> list[dict]:
 def _rect_text(rect) -> str:
     """从字幕 rect 获取对白，无对白则返回空字符串。
 
-读取 dialogue 而非带样式字段的 ass。标记清理交给 clean_text，保留代码中的普通花括号，仅删除 ASS 覆盖块。写 SRT 前清理，便于过滤空 rect 并保证产物为纯文本。仅在此处理 ASS 特有的换行和空格转义。"""
+优先读取 ass 的 Text 字段，绘图模式过滤必须在 PyAV 删除覆盖标记前进行。
+仅有 dialogue 时沿用其文本。保留普通代码花括号，写 SRT 时不解码实体。"""
     dialogue = getattr(rect, "dialogue", None)
     if dialogue is None:
         return ""  # 防御性处理意外的位图 rect。
     s = dialogue.decode("utf-8", "replace") if isinstance(dialogue, bytes) else str(dialogue)
-    if _ASS_DRAWING.search(s):
-        return ""
-    # 强制换行在 dialogue 中已展开，软换行与固定宽度空格仍须在此转换。
+    ass = getattr(rect, "ass", None)
+    if ass is not None:
+        raw = ass.decode("utf-8", "replace") if isinstance(ass, bytes) else str(ass)
+        # FFmpeg's rect format: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text.
+        fields = raw.split(",", 8)
+        if len(fields) == 9:
+            s = fields[-1]
+    s = strip_ass_drawing(s)
+    # 原始 ASS 中的硬换行、软换行与固定宽度空格统一转换。
     s = s.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
     # 此处不解码 HTML 实体：生成的 SRT 之后会再次经 clean_text 读取，重复 unescape 可能把字面标签变成真正标签并删除。实体只在读取端解码一次。
     return "\n".join(t for t in (clean_text(line, unescape=False)
