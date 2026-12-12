@@ -12,7 +12,7 @@ import tempfile
 
 from PIL import Image
 
-from . import manifest, report_chapters, report_curves, report_media, report_review, report_subtitles, report_translations
+from . import manifest, report_chapters, report_curves, report_gaps, report_media, report_review, report_subtitles, report_translations
 from .detect.view import MASK_NAME
 
 
@@ -108,6 +108,7 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
             "media": report_media.load(metadata["source"]),
             "subtitleTracks": subtitle_tracks, "subtitleWarnings": subtitle_warnings,
             "signalCurves": signal_curves, "signalWarnings": signal_warnings,
+            "subtitleGaps": report_gaps.build(segments),
             "detectionMask": mask_image,
             "reviewKey": review_key, "reviewFlags": review_flags, "reviewWarnings": review_warnings,
             "duration": metadata["source"]["duration"], "window": [start, end],
@@ -153,8 +154,9 @@ def export_report(directory: Path, output: Path, *,
     document = TEMPLATE.read_text(encoding="utf-8")
     payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     replacements = {"__REPORT_TITLE__": html.escape(data["title"], quote=True), "__REPORT_DATA__": payload,
-                    "__REVIEW_SCRIPT__": TEMPLATE.with_name("report-review.js").read_text(encoding="utf-8")}
-    document = re.sub(r"__REPORT_TITLE__|__REPORT_DATA__|__REVIEW_SCRIPT__", lambda match: replacements[match[0]], document)
+                    "__REVIEW_SCRIPT__": TEMPLATE.with_name("report-review.js").read_text(encoding="utf-8"),
+                    "__GAPS_SCRIPT__": TEMPLATE.with_name("report-gaps.js").read_text(encoding="utf-8")}
+    document = re.sub(r"__REPORT_TITLE__|__REPORT_DATA__|__REVIEW_SCRIPT__|__GAPS_SCRIPT__", lambda match: replacements[match[0]], document)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".report-", dir=output.parent) as folder:
         temporary = Path(folder) / output.name
@@ -170,6 +172,7 @@ def export_report(directory: Path, output: Path, *,
             "subtitle_warnings": data["subtitleWarnings"],
             "signal_curves": data["signalCurves"] is not None,
             "signal_curve_warnings": data["signalWarnings"],
+            "subtitle_gap_count": data["subtitleGaps"]["statistics"]["count"] if data["subtitleGaps"] else 0,
             "screens": len(data["sections"]), "frames": len(data["records"]),
             "translations": {language: {"translated": len(value["texts"]),
                                         "total": len(data["segments"])}
