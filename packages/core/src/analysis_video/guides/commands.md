@@ -148,7 +148,7 @@ analysis-video doctor
 analysis-video agent-guide [--topic TOPIC]
 ```
 
-输出 Markdown，默认 `all`。`--topic` 可选 `workflow`、`commands`、`subtitles`、`translations`、`frames`、`outputs`、`troubleshooting`、`all`。参数默认值随程序常量生成，优先以安装版本的输出为准。
+输出 Markdown，默认 `all`。`--topic` 可选 `workflow`、`commands`、`subtitles`、`frames`、`outputs`、`troubleshooting`、`all`。参数默认值随程序常量生成，优先以安装版本的输出为准。
 
 ### install-skill — 生成 Agent 入口
 

@@ -7,7 +7,7 @@ from .frames import (DEFAULT_ANCHOR_THRESHOLD, DEFAULT_CUT_AREA_THRESHOLD,
                      DEFAULT_RATE_THRESHOLD, RECOMMENDED_CUT_AREA_THRESHOLD)
 from .review import MAX_BYTES as REVIEW_MAX_BYTES
 
-TOPICS = ("workflow", "commands", "subtitles", "translations",
+TOPICS = ("workflow", "commands", "subtitles",
           "frames", "outputs", "troubleshooting")
 
 _VALUES = {

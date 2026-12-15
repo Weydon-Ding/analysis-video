@@ -12,7 +12,6 @@
 │   └── read/              # 可从 frames/ 按需重建的缩略图
 ├── subs/                  # 提取的文字字幕轨
 ├── chapters.json          # 可选独立章节，视频内嵌章节优先
-├── translations/          # 可选独立译文，供 HTML 展示
 ├── detection-mask.png     # 显式检测范围预览（仅启用时生成）
 ├── detection-mask-input.png # 图片蒙版的无损灰度副本（仅 --mask）
 ├── context.md            # 全片画面、时间与对白
@@ -46,7 +45,7 @@
 
 播放器支持视频内嵌的 SRT、ASS、mov_text 等文字字幕，点击播放器下方「字幕」选轨或关闭，默认关闭；没有字幕轨道时隐藏入口。优先复用 subs/ 中的提取结果，缺失时仅读取原视频字幕流；不重跑画面分析或转录。轨道转换为 WebVTT 并内嵌到 HTML，无需另带字幕文件。ASS 仅保留文字和时间，图片字幕跳过；forced 文字字幕可供播放，不改变转录的筛选规则。字幕保留整段原视频时间轴，容器非零起点会归零对齐播放器。
 
-report 返回 subtitle_tracks（轨道编号、标签和语言）及 subtitle_warnings。字幕读取失败不阻塞 HTML。此处只展示内嵌字幕，不自动把语音转录或独立译文当作字幕。
+report 返回 subtitle_tracks（轨道编号、标签和语言）及 subtitle_warnings。字幕读取失败不阻塞 HTML。此处只展示内嵌字幕，不自动把语音转录当作字幕。
 
 ### 章节与画面导航
 

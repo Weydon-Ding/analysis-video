@@ -12,7 +12,7 @@ import tempfile
 
 from PIL import Image
 
-from . import manifest, report_chapters, report_curves, report_gaps, report_media, report_review, report_subtitles, report_translations
+from . import manifest, report_chapters, report_curves, report_gaps, report_media, report_review, report_subtitles
 from .detect.view import MASK_NAME
 
 
@@ -72,11 +72,10 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
             sections[screen]["frames"].append(i)
     start, end = 0.0, metadata["source"]["duration"]
     segments = []
-    for index, segment in enumerate(metadata["transcript"]["segments"]):
+    for segment in metadata["transcript"]["segments"]:
         if segment["end"] <= start or segment["start"] >= end:
             continue
-        item = {"start": segment["start"], "end": segment["end"], "text": segment["text"],
-                "sourceIndex": index}
+        item = {"start": segment["start"], "end": segment["end"], "text": segment["text"]}
         segments.append(item)
         if sections:
             overlap = lambda s: max(0, min(s["end"], item["end"]) - max(s["start"], item["start"]))
@@ -86,11 +85,6 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
                 owner = min(sections, key=lambda s: max(s["start"] - midpoint,
                                                          midpoint - s["end"], 0))
             owner["segments"].append(len(segments) - 1)
-    translations, warnings = report_translations.load(unit, metadata["transcript"]["segments"])
-    for language in translations.values():
-        language["texts"] = {str(s["sourceIndex"]): language["texts"][str(s["sourceIndex"])]
-                             for s in segments if str(s["sourceIndex"]) in language["texts"]}
-    translations = {key: value for key, value in translations.items() if value["texts"]}
     chapters, chapter_source, chapter_warnings = report_chapters.load(
         unit, Path(metadata["source"]["file"]), metadata["source"]["duration"], [start, end])
     for chapter in chapters:
@@ -114,7 +108,6 @@ def build_data(unit: Path, *, full_signals: bool = False) -> dict:
             "duration": metadata["source"]["duration"], "window": [start, end],
             "sections": sections, "records": records, "images": images,
             "segments": segments, "params": params,
-            "translations": translations, "translationWarnings": warnings,
             "chapters": chapters, "chapterSource": chapter_source, "chapterWarnings": chapter_warnings,
             "transcriptSource": metadata["transcript"].get("backend", "未知"),
             "hasDecisions": detailed.exists(), "video": "", "videoEmbedded": False}
@@ -174,10 +167,6 @@ def export_report(directory: Path, output: Path, *,
             "signal_curve_warnings": data["signalWarnings"],
             "subtitle_gap_count": data["subtitleGaps"]["statistics"]["count"] if data["subtitleGaps"] else 0,
             "screens": len(data["sections"]), "frames": len(data["records"]),
-            "translations": {language: {"translated": len(value["texts"]),
-                                        "total": len(data["segments"])}
-                             for language, value in data["translations"].items()},
-            "translation_warnings": data["translationWarnings"],
             "chapters": len(data["chapters"]), "chapter_source": data["chapterSource"],
             "chapter_warnings": data["chapterWarnings"],
             "video_embedded": data["videoEmbedded"], "bytes": output.stat().st_size}

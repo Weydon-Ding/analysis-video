@@ -10,7 +10,6 @@ import pytest
 
 from analysis_video import report as module
 from analysis_video import cli, manifest, clean, review
-from analysis_video import report_translations
 
 
 @pytest.fixture
@@ -41,72 +40,18 @@ def payload(path):
     return json.loads(match[1])
 
 
-def write_translation(root, unit, texts=None):
-    source = module.read_json(unit / "metadata.json")["transcript"]["segments"]
-    data = {"schema": "video-translation@1", "language": "en",
-            "source_sha256": report_translations.source_digest(source), "segments": [
-                {"id": i, "start": s["start"], "end": s["end"], "source": s["text"],
-                 "text": (texts or ["The explanation begins.", "Keep the speech without images."])[i]}
-                for i, s in enumerate(source)]}
-    path = root / "translations/en.json"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
-    return path, data
-
-
-def test_translations_are_loaded_without_changing_source_or_review(analysis):
+def test_report_ignores_legacy_translations(analysis, tmp_path):
     root, unit = analysis
-    path, _ = write_translation(root, unit)
-    before = (unit / "metadata.json").read_bytes()
-    result = cli._refresh_report(unit)
-    data = payload(Path(result["report"]))
-    assert data["segments"][0]["text"] == "开始讲解"
-    assert data["translations"]["en"]["texts"]["0"] == "The explanation begins."
-    assert not data["translationWarnings"]
-    assert (unit / "metadata.json").read_bytes() == before
-    assert not (root / "reviews").exists()
-    clean.clean(root, "cache")
-    assert path.exists()
-
-
-@pytest.mark.parametrize("bad", ["stale", "id", "duplicate", "source", "time", "text", "schema", "json"])
-def test_invalid_translations_do_not_block_html(analysis, bad):
-    root, unit = analysis
-    path, data = write_translation(root, unit)
-    if bad == "stale":
-        meta = module.read_json(unit / "metadata.json")
-        meta["transcript"]["segments"][0]["text"] = "新的讲解"
-        manifest.save_metadata(unit, meta)
-    elif bad == "duplicate":
-        data["segments"].append(data["segments"][0])
-    elif bad == "schema":
-        data["schema"] = "unknown"
-    elif bad != "json":
-        data["segments"][0][{"time": "start"}.get(bad, bad)] = {
-            "id": True, "source": "改动原文", "time": 999, "text": None}[bad]
-    path.write_text("{" if bad == "json" else json.dumps(data), encoding="utf-8")
-    result = cli._refresh_report(unit)
-    loaded = payload(Path(result["report"]))
-    assert loaded["translations"] == {}
-    assert loaded["translationWarnings"]
-
-
-def test_translated_html_is_text_and_roundtrips(analysis, tmp_path):
-    root, unit = analysis
-    text = '</script><script>alert("translation")</script>'
-    write_translation(root, unit, [text, ""])
-    target = tmp_path / "translated.html"
-    module.export_report(root, target)
-    assert payload(target)["translations"]["en"]["texts"] == {"0": text}
-    assert '<script>alert("translation")' not in target.read_text(encoding="utf-8")
-
-
-def test_report_receipt_exposes_translation_coverage(analysis, tmp_path):
-    root, unit = analysis
-    write_translation(root, unit, ["First.", ""])
-    result = module.export_report(root, tmp_path / "report.html")
-    assert result["translations"] == {"en": {"translated": 1, "total": 2}}
-    assert result["translation_warnings"] == []
+    legacy = unit / "translations/en.json"
+    legacy.parent.mkdir()
+    legacy.write_text("invalid", encoding="utf-8")
+    target = tmp_path / "report.html"
+    result = module.export_report(root, target)
+    data = payload(target)
+    assert [segment["text"] for segment in data["segments"]] == ["开始讲解", "没有截图也要保留对白"]
+    assert not {"translations", "translationWarnings"}.intersection(data)
+    assert not {"translations", "translation_warnings"}.intersection(result)
+    assert legacy.read_text(encoding="utf-8") == "invalid"
 
 
 def test_report_media_preserves_saved_data_when_source_is_missing(analysis, tmp_path):
