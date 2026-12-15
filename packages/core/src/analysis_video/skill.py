@@ -64,6 +64,8 @@ description: >
 
 ## 图片预算
 
+需要通览画面变化时，运行 `analysis-video contact-sheet <分析目录>`。按返回的 sheets 时间范围选页，必要时用 `--per-scene` 分组。拼图适合导航，录屏参数、字幕等细节按时间回看原图。拼图预算单列在 tokens_est 中。
+
 `next.cost` 按缩略图估算阅读开销。`context.md` 链接指向原图；优先读 `cache/read/` 下的同名缩略图，缺失时运行 `analysis-video thumbnail <分析目录> frames/<文件名>.jpg`。需要细节时再读原图。旧版 Markdown 若直接链接 `read/`，沿用其链接。超出上下文预算时：
 
 - **先少读图片。** `context.md` 标注了各画面的持续时间，可优先读取停留较久的画面。

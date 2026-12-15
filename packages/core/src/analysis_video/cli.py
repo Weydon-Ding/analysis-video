@@ -461,6 +461,26 @@ def cmd_frame(args) -> int:
     return EXIT_OK
 
 
+def cmd_contact_sheet(args) -> int:
+    from . import contact_sheet
+
+    target = args.video
+    if target.is_dir() and target.name == "read" and not manifest.state_path(target).exists():
+        target = target.parent.parent if target.parent.name == "cache" else target.parent
+    if target.is_dir() and args.out is None and not manifest.state_path(target).exists():
+        out_dir = manifest.absolute(target)
+    else:
+        _, out_dir = manifest.resolve_target(target, args.out, require_source=False)
+    try:
+        result = contact_sheet.generate(out_dir, output=args.output, cols=args.cols, cell_w=args.cell_w,
+                                        max_edge=args.max_edge, min_cell_w=args.min_cell_w,
+                                        quality=args.quality, per_scene=args.per_scene)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise CliError(EXIT_INPUT, "contact-sheet-failed", str(exc)) from exc
+    emit({"ok": True, "stage": "contact-sheet", "out_dir": str(out_dir), **result})
+    return EXIT_OK
+
+
 def cmd_thumbnail(args) -> int:
     _, out_dir = manifest.resolve_target(args.video, args.out, require_source=False)
     try:
@@ -875,6 +895,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--at", type=float, required=True, help="提取时间（秒）")
     sp.add_argument("--reason", required=True, help="提取原因（必须记录来源依据）")
     sp.set_defaults(func=cmd_frame)
+
+    sp = sub.add_parser("contact-sheet", help="从已有截图生成带时间戳的分页拼图", allow_abbrev=False)
+    _add_video(sp)
+    sp.add_argument("-o", "--output", type=Path, help="另存 JPEG 或 PNG，多页自动编号")
+    sp.add_argument("--cols", type=int, help="指定列数，默认自动布局")
+    sp.add_argument("--cell-w", type=int, default=380, help="单格宽度，默认 380")
+    sp.add_argument("--max-edge", type=int, default=1568, help="估算缩放的长边预算，默认 1568")
+    sp.add_argument("--min-cell-w", type=int, help="缩放后最小格宽，默认 min(280, 格宽)")
+    sp.add_argument("--per-scene", action="store_true", help="按 frames.json 中的 screen 分组")
+    sp.add_argument("--quality", type=int, default=88, help="JPEG 质量，默认 88")
+    sp.set_defaults(func=cmd_contact_sheet)
 
     sp = sub.add_parser("thumbnail", help="从已有原图读取或重建单张缩略图")
     _add_video(sp)

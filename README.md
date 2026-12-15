@@ -43,6 +43,8 @@ uv run analysis-video analyze docs/media/demo-pipeline.mp4
 
 ## 结果在哪里
 
+需要快速浏览时运行 `analysis-video contact-sheet <视频或分析目录>`，按时间自动布局、分页并复用 `cache/sheets/`。用 `--per-scene` 分画面拼图，或用 `-o overview.jpg` 另存；逐页路径与阅读预算见返回的 JSON。
+
 默认写入原视频旁的 `<视频文件名>.analysis/`：
 
 | 产物 | 用途 |

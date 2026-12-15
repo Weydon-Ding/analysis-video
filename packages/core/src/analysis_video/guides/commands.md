@@ -68,6 +68,16 @@ analysis-video frame <video> [--out DIR] --at SECONDS --reason TEXT
 
 相同 `at` 与 `reason` 重复调用会复用已有截图，返回 `skipped: true`。图片为原分辨率，保存在 `requested/`，同步写入 metadata 并刷新 HTML。返回亮度 `yavg`，低于 5 时附警告，黑暗或空白截图本身不算错误。
 
+### contact-sheet — 按时间拼接关键帧
+
+~~~sh
+analysis-video contact-sheet <video> [--out DIR] [--per-scene] [--cols N] [--cell-w 380] [--max-edge 1568] [--min-cell-w 280] [--quality 88] [-o FILE | --output FILE]
+~~~
+
+也可直接传分析目录或其 cache/read 目录。只读取已有截图，不重新解码视频；默认按时间自动选列和分页。--per-scene 按 frames.json 中的 screen 分组。优先读最新缩略图，缺失或过期时读原图。--max-edge 用于估算缩放，不裁剪实际输出；最小格宽默认取 280 与格宽中的较小值。固定列数无法满足预算时也会分页。
+
+默认复用 cache/sheets/ 中匹配输入与布局的 JPEG；清理 cache 后可重建。--output 另存 JPEG 或 PNG，多页自动加 _001 等后缀，不覆盖已有文件。JSON 的 sheets 列出各页路径、时间范围、帧数、网格、估算格宽和缓存命中情况；tokens_est 按统一读图规则估算，不计入原有 next.cost。小字请按时间回看原图。
+
 ### thumbnail — 读取或重建缩略图
 
 ```text
